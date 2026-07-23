@@ -112,6 +112,7 @@ from katrain.gui.kivyutils import *
 from katrain.gui.widgets import MoveTree, I18NFileBrowser, SelectionSlider, ScoreGraph  # noqa F401
 from katrain.gui.badukpan import AnalysisControls, BadukPanControls, BadukPanWidget  # noqa F401
 from katrain.gui.controlspanel import ControlsPanel  # noqa F401
+from katrain.gui.rank_card import RankCard  # noqa F401
 
 
 class KaTrainGui(Screen, KaTrainBase):

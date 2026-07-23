@@ -502,6 +502,70 @@
         text: '{}: {:.1f}'.format(i18n._(f'short color {root.player}'), abs(root.points_lost)) if root.points_lost is not None else '...'
         color: Theme.POINTLOSS_COLOR
 
+<RankCard>
+    orientation: 'vertical'
+    background_color: Theme.BOX_BACKGROUND_COLOR
+    outline_color: [0.55, 0.55, 0.55, 0.35]
+    outline_width: 1
+    background_radius: 6
+    padding: 0
+    spacing: 0
+    MDBoxLayout:
+        size_hint_y: 0.5
+        spacing: 8
+        padding: 6, 3
+        FloatLayout:
+            size_hint_x: None
+            width: dp(22)
+            Image:
+                size_hint: None, None
+                size: dp(16), dp(16)
+                pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+                source: 'black_circle.png'
+                mipmap: True
+        Label:
+            font_name: Theme.DEFAULT_FONT
+            font_size: sp(13)
+            bold: True
+            color: Theme.TEXT_COLOR
+            text: root.info_b
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            max_lines: 1
+    BoxLayout:
+        size_hint_y: None
+        height: dp(1)
+        canvas.before:
+            Color:
+                rgba: [0.5, 0.5, 0.5, 0.3]
+            Rectangle:
+                pos: self.x + dp(8), self.y
+                size: self.width - dp(16), dp(1)
+    MDBoxLayout:
+        size_hint_y: 0.5
+        spacing: 8
+        padding: 6, 3
+        FloatLayout:
+            size_hint_x: None
+            width: dp(22)
+            Image:
+                size_hint: None, None
+                size: dp(16), dp(16)
+                pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+                source: 'white_circle.png'
+                mipmap: True
+        Label:
+            font_name: Theme.DEFAULT_FONT
+            font_size: sp(13)
+            bold: True
+            color: Theme.TEXT_COLOR
+            text: root.info_w
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            max_lines: 1
+
 <ScrollableLabel>:
     background_color: Theme.BOX_BACKGROUND_COLOR
     do_scroll_x: False
@@ -553,6 +617,7 @@
     timer:timer
     graph: graph
     stats: stats
+    rank_card: rank_card
     notes_panel: notes_panel
     info: info
     note: note
@@ -635,6 +700,17 @@
             self.num_active = sum(args[1].values(),0)
         StatsBox:
             id: stats
+    CollapsablePanel:
+        id: rank_panel
+        content_height: 2 * root.stat_height + dp(8)
+        options_height: root.tab_option_height
+        closed_label: '段位评估'
+        options: ['rank']
+        option_labels: ['段位']
+        option_colors: [Theme.WINRATE_COLOR]
+        option_active: [True]
+        RankCard:
+            id: rank_card
     CollapsablePanel:
         id: notes_panel
         size_hint_y_open: 1
