@@ -113,6 +113,8 @@ from katrain.gui.widgets import MoveTree, I18NFileBrowser, SelectionSlider, Scor
 from katrain.gui.badukpan import AnalysisControls, BadukPanControls, BadukPanWidget  # noqa F401
 from katrain.gui.controlspanel import ControlsPanel  # noqa F401
 from katrain.gui.rank_card import RankCard  # noqa F401
+from katrain.gui.mistake_list import MistakeList  # noqa F401
+from katrain.gui.api_server import start_server
 
 
 class KaTrainGui(Screen, KaTrainBase):
@@ -213,6 +215,12 @@ class KaTrainGui(Screen, KaTrainBase):
             self.last_focus_event = time.time()
 
         MDApp.get_running_app().root_window.bind(focus=set_focus_event)
+
+        try:
+            start_server(self)
+            self.log("API server started at http://localhost:8765")
+        except Exception as e:
+            self.log(f"API server failed to start: {e}")
 
     def restart_engine(self):
         """Rebuild the analysis engine from current config and re-analyze.

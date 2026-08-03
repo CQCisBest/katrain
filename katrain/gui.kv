@@ -565,6 +565,109 @@
             valign: 'middle'
             text_size: self.size
             max_lines: 1
+    BoxLayout:
+        size_hint_y: None
+        height: dp(1)
+        canvas.before:
+            Color:
+                rgba: [0.5, 0.5, 0.5, 0.3]
+            Rectangle:
+                pos: self.x + dp(8), self.y
+                size: self.width - dp(16), dp(1)
+    Label:
+        size_hint_y: None
+        height: dp(18)
+        font_name: Theme.DEFAULT_FONT
+        font_size: sp(9)
+        color: Theme.WINRATE_COLOR
+        text: '[ref=open]🔗 打开 GoReview 分析页面[/ref]'
+        markup: True
+        halign: 'center'
+        valign: 'middle'
+        on_ref_press: root.open_dashboard()
+
+<MistakeList>:
+    orientation: 'vertical'
+    background_color: Theme.BOX_BACKGROUND_COLOR
+    outline_color: [0.55, 0.55, 0.55, 0.25]
+    outline_width: 1
+    background_radius: 4
+    padding: 0
+    spacing: 0
+    detail_text: ''
+    MDBoxLayout:
+        size_hint_y: None
+        height: dp(28)
+        padding: 6, 1
+        spacing: 4
+        Label:
+            size_hint_x: None
+            width: dp(30)
+            font_name: Theme.DEFAULT_FONT
+            font_size: sp(10)
+            color: Theme.TEXT_COLOR
+            text: '阈值:'
+            halign: 'right'
+            valign: 'middle'
+        Slider:
+            id: threshold_slider
+            min: 0
+            max: 15
+            value: root.threshold
+            step: 0.5
+            cursor_size: dp(14), dp(14)
+            on_value: root.threshold = self.value
+        Label:
+            size_hint_x: None
+            width: dp(34)
+            font_name: Theme.DEFAULT_FONT
+            font_size: sp(10)
+            color: Theme.POINTLOSS_COLOR
+            text: '{:.1f}目'.format(root.threshold)
+            halign: 'center'
+            valign: 'middle'
+    BoxLayout:
+        size_hint_y: None
+        height: dp(1)
+        canvas.before:
+            Color:
+                rgba: [0.5, 0.5, 0.5, 0.3]
+            Rectangle:
+                pos: self.x + dp(6), self.y
+                size: self.width - dp(12), dp(1)
+    ScrollView:
+        do_scroll_x: False
+        bar_width: 4
+        bar_color: Theme.SCROLLBAR_COLOR
+        BoxLayout:
+            id: items_box
+            orientation: 'vertical'
+            size_hint_y: None
+            height: self.minimum_height
+            padding: 2, 0
+            spacing: 1
+    BoxLayout:
+        size_hint_y: None
+        height: dp(1)
+        canvas.before:
+            Color:
+                rgba: [0.5, 0.5, 0.5, 0.3]
+            Rectangle:
+                pos: self.x + dp(6), self.y
+                size: self.width - dp(12), dp(1)
+    Label:
+        id: detail_label
+        size_hint_y: None
+        height: dp(20)
+        font_name: Theme.DEFAULT_FONT
+        font_size: sp(10)
+        color: Theme.TEXT_COLOR
+        markup: True
+        text: root.detail_text
+        halign: 'center'
+        valign: 'middle'
+        text_size: self.size
+        max_lines: 1
 
 <ScrollableLabel>:
     background_color: Theme.BOX_BACKGROUND_COLOR
@@ -618,6 +721,7 @@
     graph: graph
     stats: stats
     rank_card: rank_card
+    mistake_list: mistake_list
     notes_panel: notes_panel
     info: info
     note: note
@@ -702,7 +806,7 @@
             id: stats
     CollapsablePanel:
         id: rank_panel
-        content_height: 2 * root.stat_height + dp(8)
+        content_height: 2 * root.stat_height + dp(30)
         options_height: root.tab_option_height
         closed_label: '段位评估'
         options: ['rank']
@@ -711,6 +815,17 @@
         option_active: [True]
         RankCard:
             id: rank_card
+    CollapsablePanel:
+        id: mistake_panel
+        size_hint_y_open: 0.35
+        options_height: root.tab_option_height
+        closed_label: '恶手列表'
+        options: ['mistake']
+        option_labels: ['恶手']
+        option_colors: [Theme.POINTLOSS_COLOR]
+        option_active: [True]
+        MistakeList:
+            id: mistake_list
     CollapsablePanel:
         id: notes_panel
         size_hint_y_open: 1

@@ -17,6 +17,7 @@ from katrain.core.constants import (
 from katrain.core.lang import rank_label
 from katrain.gui.kivyutils import AnalysisToggle, CollapsablePanel
 from katrain.gui.rank_card import RankCard
+from katrain.gui.mistake_list import MistakeList
 from katrain.gui.theme import Theme
 from katrain.gui.sound import play_sound, stop_sound
 
@@ -76,6 +77,7 @@ class ControlsPanel(BoxLayout):
     katrain = ObjectProperty(None)
     button_controls = ObjectProperty(None)
     rank_card = ObjectProperty(None)
+    mistake_list = ObjectProperty(None)
 
     def __init__(self, **kwargs):
         super(ControlsPanel, self).__init__(**kwargs)
@@ -178,6 +180,7 @@ class ControlsPanel(BoxLayout):
 
         self.graph.update_value(current_node)
         self.rank_card.update_rank(game)
+        self.mistake_list.update_mistakes(game)
         self.note.text = current_node.note
         self.info.text = info
 

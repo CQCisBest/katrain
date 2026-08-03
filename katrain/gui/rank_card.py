@@ -1,5 +1,6 @@
 import math
 import re
+import webbrowser
 
 from kivy.properties import StringProperty
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -13,6 +14,9 @@ class RankCard(MDBoxLayout, BackgroundMixin):
 
     info_b = StringProperty("--")
     info_w = StringProperty("--")
+
+    def open_dashboard(self, *args):
+        webbrowser.open("http://localhost:8765")
 
     def update_rank(self, game):
         if not game or not game.root:
@@ -37,7 +41,6 @@ class RankCard(MDBoxLayout, BackgroundMixin):
                     #     # 获取这步棋下之前的局面胜率
                     #     root_info = node.parent.analysis.get("root", {})
                     #     winrate = root_info.get("winrate", 0.5)
-                    print(f"现在的玩家{player}，胜率：{winrate}")
 
                     # 只有在胜负未分的阶段（胜率在 5% 到 95% 之间），才计入失分统计！
                     if 0.05<=winrate and winrate < 0.96:
