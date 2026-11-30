@@ -1,115 +1,147 @@
 <template>
   <div class="trend-chart">
-    <div class="header">走势图</div>
     <div ref="chartRef" class="chart"></div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted } from 'vue'
-import * as echarts from 'echarts'
+import { computed, type Ref } from 'vue'
+import type { EChartsOption } from 'echarts'
 import type { GameNode } from '../types'
+import type { PlayerFilter } from '../utils/analysis'
+import { chartTheme } from '../utils/chartTheme'
+import { useChart } from '../composables/useChart'
 
 const props = defineProps<{
   nodes: GameNode[]
   currentDepth: number
+  playerFilter: PlayerFilter
 }>()
 
-const chartRef = ref<HTMLDivElement>()
-let chart: echarts.ECharts | null = null
+const visibleNodes = computed(() => props.nodes.filter((node) =>
+  props.playerFilter === 'all' || node.player === props.playerFilter,
+))
 
-function buildOption() {
-  const depths = props.nodes.map(n => n.depth)
-  const scores = props.nodes.map(n => n.score ?? null)
-  const winrates = props.nodes.map(n => n.winrate ?? null)
+const option = computed<EChartsOption>(() => {
+  const depths = visibleNodes.value.map((node) => node.depth)
+  const scores = visibleNodes.value.map((node) => node.score)
+  const winrates = visibleNodes.value.map((node) => node.winrate)
+  const currentMark = props.currentDepth > 0 ? [{ xAxis: props.currentDepth }] : []
 
   return {
     backgroundColor: 'transparent',
-    grid: { left: 48, right: 48, top: 10, bottom: 24 },
+    grid: { left: 64, right: 64, top: 44, bottom: 64 },
     legend: {
       data: ['目差', '胜率'],
       bottom: 0,
-      textStyle: { color: '#9ca3af', fontSize: 11 },
+      icon: 'roundRect',
+      itemWidth: 14,
+      itemHeight: 3,
+      textStyle: { color: chartTheme.text, fontSize: 11 },
+    },
+    tooltip: {
+      trigger: 'axis',
+      ...chartTheme.tooltip,
+      formatter: (params: unknown) => {
+        const items = params as { dataIndex: number; seriesName: string; value: [number, number | null] }[]
+        const first = items[0]
+        if (!first) return ''
+        const index = first.dataIndex
+        const score = scores[index]
+        const winrate = winrates[index]
+        return `<b>第 ${depths[index]} 手</b><br/>
+          目差：${score === null ? '-' : score.toFixed(1)}<br/>
+          胜率：${winrate === null ? '-' : `${winrate.toFixed(1)}%`}`
+      },
     },
     xAxis: {
-      type: 'value' as const,
-      axisLabel: { color: '#6b7280', fontSize: 10 },
+      type: 'value',
+      min: 1,
+      name: '手数',
+      nameLocation: 'middle',
+      nameGap: 28,
+      nameTextStyle: { color: chartTheme.text, fontSize: 10 },
+      axisLabel: { color: chartTheme.text, fontSize: 10 },
+      axisLine: { lineStyle: { color: chartTheme.border } },
       splitLine: { show: false },
     },
     yAxis: [
       {
-        type: 'value' as const,
-        name: '目',
-        nameTextStyle: { color: '#60a5fa', fontSize: 10 },
-        axisLabel: { color: '#6b7280', fontSize: 10 },
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.04)' } },
+        type: 'value',
+        name: '目差（目）',
+        nameGap: 14,
+        nameTextStyle: { color: chartTheme.accent, fontSize: 10 },
+        axisLabel: { color: chartTheme.text, fontSize: 10 },
+        splitLine: { lineStyle: { color: chartTheme.grid } },
       },
       {
-        type: 'value' as const,
-        name: '%',
-        min: 0, max: 100,
-        nameTextStyle: { color: '#34d399', fontSize: 10 },
-        axisLabel: { color: '#6b7280', fontSize: 10 },
+        type: 'value',
+        name: '胜率（%）',
+        nameGap: 14,
+        min: 0,
+        max: 100,
+        nameTextStyle: { color: chartTheme.winrate, fontSize: 10 },
+        axisLabel: { color: chartTheme.text, fontSize: 10 },
         splitLine: { show: false },
       },
     ],
     series: [
       {
         name: '目差',
-        type: 'line' as const,
-        data: depths.map((d, i) => [d, scores[i]]),
+        type: 'line',
+        data: depths.map((depth, index) => [depth, scores[index]]),
         smooth: true,
         symbol: 'none',
-        lineStyle: { color: '#60a5fa', width: 1.5 },
-        areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(96,165,250,0.1)' },
-          { offset: 1, color: 'rgba(96,165,250,0)' },
-        ])},
+        lineStyle: { color: chartTheme.accent, width: 2 },
+        areaStyle: {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(69,106,122,0.12)' },
+              { offset: 1, color: 'rgba(69,106,122,0)' },
+            ],
+          },
+        },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          label: { show: false },
+          lineStyle: { color: chartTheme.muted, type: 'dashed', width: 1 },
+          data: currentMark,
+        },
       },
       {
         name: '胜率',
-        type: 'line' as const,
+        type: 'line',
         yAxisIndex: 1,
-        data: depths.map((d, i) => [d, winrates[i]]),
+        data: depths.map((depth, index) => [depth, winrates[index]]),
         smooth: true,
         symbol: 'none',
-        lineStyle: { color: '#34d399', width: 1.5 },
-        areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(52,211,153,0.1)' },
-          { offset: 1, color: 'rgba(52,211,153,0)' },
-        ])},
+        lineStyle: { color: chartTheme.winrate, width: 2 },
+        areaStyle: {
+          color: {
+            type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(95,130,120,0.1)' },
+              { offset: 1, color: 'rgba(95,130,120,0)' },
+            ],
+          },
+        },
       },
     ],
   }
-}
-
-watch([() => props.nodes], () => {
-  if (chart) chart.setOption(buildOption(), true)
-}, { deep: true })
-
-onMounted(() => {
-  if (chartRef.value) {
-    chart = echarts.init(chartRef.value)
-    chart.setOption(buildOption())
-    window.addEventListener('resize', () => chart?.resize())
-  }
 })
 
-onUnmounted(() => { chart?.dispose() })
+const { chartRef } = useChart(option as Ref<EChartsOption>)
 </script>
 
 <style scoped>
 .trend-chart {
-  background: rgba(255,255,255,0.03);
-  border: 1px solid rgba(255,255,255,0.06);
-  border-radius: 12px;
-  padding: 16px;
+  min-width: 0;
 }
-.header {
-  font-size: 13px;
-  font-weight: 600;
-  color: #d1d5db;
-  margin-bottom: 4px;
+
+.chart {
+  width: 100%;
+  height: 300px;
 }
-.chart { width: 100%; height: 220px; }
 </style>

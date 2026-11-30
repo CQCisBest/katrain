@@ -5,7 +5,21 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      name: 'dashboard',
+      redirect: '/review',
+    },
+    {
+      path: '/review',
+      name: 'review-live',
+      component: () => import('./views/Review.vue'),
+    },
+    {
+      path: '/review/:depth',
+      name: 'review',
+      component: () => import('./views/Review.vue'),
+    },
+    {
+      path: '/analysis',
+      name: 'analysis',
       component: () => import('./views/Dashboard.vue'),
     },
     {
@@ -17,6 +31,16 @@ const router = createRouter({
       path: '/players/:id',
       name: 'player-detail',
       component: () => import('./views/PlayerDetail.vue'),
+    },
+    {
+      path: '/players/:id/games/:recordId',
+      name: 'historical-review',
+      component: () => import('./views/HistoricalReview.vue'),
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: () => import('./views/Settings.vue'),
     },
   ],
 })

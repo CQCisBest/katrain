@@ -1,83 +1,135 @@
 <template>
-  <div class="rank-card" :class="{ active }" :style="{ borderColor: active ? accentColor : 'rgba(255,255,255,0.06)' }" @click="$emit('select')">
-    <div class="stone" :class="color === '#222' ? 'black' : 'white'"></div>
-    <div class="info">
-      <div class="name" v-if="name">{{ name }}</div>
-      <div class="name muted" v-else>未命名</div>
-      <div class="rank-text" v-if="info && info.label !== '--'">
-        {{ info.label }}
-        <span class="elo" v-if="info.elo">ELO {{ info.elo }}</span>
-      </div>
-      <div class="rank-text muted" v-else>等待分析...</div>
-      <div class="stats" v-if="info && info.stats">{{ info.stats }}</div>
-    </div>
-    <div class="check" v-if="active">✓</div>
-  </div>
+  <button class="rank-card" :class="{ active }" type="button" :aria-pressed="active" @click="$emit('select')">
+    <span class="stone" :class="player === 'B' ? 'black' : 'white'" aria-hidden="true"></span>
+    <span class="info">
+      <span class="name">{{ name || '未命名' }}</span>
+      <span class="rank-line">
+        <strong v-if="info.label !== '--'">{{ info.label }}</strong>
+        <span v-else>等待分析</span>
+        <span class="elo numeric" v-if="info.elo">ELO {{ info.elo }}</span>
+      </span>
+      <span class="stats" v-if="info.stats">{{ info.stats }}</span>
+    </span>
+    <span class="selected-label" v-if="active">已筛选</span>
+  </button>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { RankItem } from '../types'
 
-const props = defineProps<{
+defineProps<{
   name: string
   info: RankItem
-  color: string
+  player: 'B' | 'W'
   active: boolean
 }>()
 
 defineEmits<{ select: [] }>()
-
-const accentColor = computed(() =>
-  props.color === '#222' ? '#60a5fa' : '#34d399'
-)
 </script>
 
 <style scoped>
 .rank-card {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 20px;
-  background: linear-gradient(135deg, rgba(255,255,255,0.04), rgba(255,255,255,0.01));
-  border: 1px solid;
-  border-radius: 14px;
-  backdrop-filter: blur(10px);
-  transition: all 0.25s;
-  cursor: pointer;
-  user-select: none;
   position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 116px;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  overflow: hidden;
+  text-align: left;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
+
 .rank-card:hover {
-  background: linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border-strong);
 }
+
 .rank-card.active {
-  border-color: v-bind(accentColor);
-  box-shadow: 0 0 20px rgba(96,165,250,0.08);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
 }
+
 .stone {
-  width: 36px; height: 36px;
+  display: inline-block;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
-  flex-shrink: 0;
 }
-.stone.black { background: radial-gradient(circle at 40% 40%, #555, #111); }
-.stone.white { background: radial-gradient(circle at 40% 40%, #fff, #ccc); border: 1px solid rgba(0,0,0,0.1); }
-.name { font-size: 15px; font-weight: 600; color: #e5e7eb; }
-.name.muted { color: #6b7280; }
-.rank-text { font-size: 22px; font-weight: 700; color: #f9fafb; line-height: 1.3; }
-.rank-text.muted { font-size: 14px; font-weight: 400; color: #6b7280; }
-.elo { font-size: 13px; font-weight: 400; color: #9ca3af; margin-left: 8px; }
+
+.stone.black {
+  background: radial-gradient(circle at 35% 30%, #4b4e4a, #111 75%);
+  box-shadow: 0 3px 7px rgba(38, 40, 38, 0.2);
+}
+
+.stone.white {
+  background: radial-gradient(circle at 35% 30%, #fff, #e4e6df 80%);
+  border: 1px solid var(--color-border-strong);
+  box-shadow: 0 3px 7px rgba(38, 40, 38, 0.1);
+}
+
+.info {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.name {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-top: 2px;
+  color: var(--color-text);
+}
+
+.rank-line strong {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.rank-line > span:not(.elo) {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-md);
+}
+
+.elo {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
 .stats {
-  font-size: 12px;
-  color: #6b7280;
-  margin-top: 4px;
+  margin-top: var(--space-1);
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.check {
+
+.selected-label {
   position: absolute;
-  top: 12px;
-  right: 14px;
-  font-size: 14px;
-  color: v-bind(accentColor);
-  font-weight: 700;
+  top: var(--space-3);
+  right: var(--space-3);
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
 }
 </style>

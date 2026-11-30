@@ -1,37 +1,37 @@
 <template>
   <div class="mistake-table">
-    <div class="header">恶手列表 <span class="count">({{ visible.length }})</span></div>
-    <div class="controls">
-      <div class="threshold">
-        <input type="range" min="0" max="15" step="0.5" v-model.number="threshold" />
-        <span class="val">≥ {{ threshold }} 目</span>
-      </div>
-    </div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th></th>
-            <th>手</th>
-            <th>坐标</th>
-            <th>失分</th>
-            <th>胜率</th>
-            <th>推荐</th>
+            <th scope="col">棋手</th>
+            <th scope="col">手</th>
+            <th scope="col">坐标</th>
+            <th scope="col">失分</th>
+            <th scope="col">胜率</th>
+            <th scope="col">推荐</th>
           </tr>
         </thead>
         <tbody>
           <tr
-            v-for="m in visible"
-            :key="m.depth"
-            :class="{ current: m.depth === currentDepth }"
-            @click="emit('navigate', m.depth)"
+            v-for="move in visible"
+            :key="move.depth"
+            :class="{ current: move.depth === currentDepth }"
+            :aria-current="move.depth === currentDepth ? 'true' : undefined"
+            tabindex="0"
+            @click="emit('navigate', move.depth)"
+            @keydown.enter.prevent="emit('navigate', move.depth)"
+            @keydown.space.prevent="emit('navigate', move.depth)"
           >
-            <td><span class="stone" :class="m.player === 'B' ? 'black' : 'white'"></span></td>
-            <td class="depth-col">{{ m.depth }}</td>
-            <td>{{ m.gtp }}</td>
-            <td :class="lossClass(m.points_lost ?? 0)">{{ (m.points_lost ?? 0).toFixed(1) }}目</td>
-            <td :class="wrClass(m.wr_lost ?? 0)">{{ wrText(m.wr_lost ?? 0) }}</td>
-            <td class="rec-col">{{ m.top_move || '-' }}</td>
+            <td><span class="stone" :class="move.player === 'B' ? 'black' : 'white'" aria-hidden="true"></span></td>
+            <td class="numeric depth-col">{{ move.depth }}</td>
+            <td class="numeric">{{ move.gtp }}</td>
+            <td class="numeric" :class="`loss-${lossLevel(move.points_lost ?? 0)}`">{{ (move.points_lost ?? 0).toFixed(1) }} 目</td>
+            <td class="numeric" :class="{ 'wr-bad': Math.abs(move.wr_lost ?? 0) > 0.5 }">{{ formatWinrateLoss(move.wr_lost) }}</td>
+            <td class="rec-col">{{ move.top_move || '-' }}</td>
+          </tr>
+          <tr v-if="!visible.length">
+            <td colspan="6" class="empty-cell">当前筛选下没有达到阈值的失误。</td>
           </tr>
         </tbody>
       </table>
@@ -40,74 +40,90 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import type { GameNode } from '../types'
+import { filterMistakes, formatWinrateLoss, lossLevel, type PlayerFilter } from '../utils/analysis'
 
 const props = defineProps<{
   nodes: GameNode[]
   currentDepth: number
-  playerFilter: 'all' | 'B' | 'W'
+  playerFilter: PlayerFilter
+  threshold: number
 }>()
+
 const emit = defineEmits<{ navigate: [depth: number] }>()
 
-const threshold = ref(5)
-
-const visible = computed(() =>
-  props.nodes
-    .filter(n => {
-      if (!n.points_lost || n.points_lost <= threshold.value) return false
-      if (props.playerFilter === 'B') return n.player === 'B'
-      if (props.playerFilter === 'W') return n.player === 'W'
-      return true
-    })
-    .sort((a, b) => (b.points_lost ?? 0) - (a.points_lost ?? 0))
-)
-
-function lossClass(pts: number): string {
-  if (pts >= 10) return 'loss-high'
-  if (pts >= 5) return 'loss-mid'
-  return 'loss-low'
-}
-function wrClass(v: number): string {
-  return Math.abs(v) > 0.5 ? 'wr-bad' : ''
-}
-function wrText(v: number): string {
-  return Math.abs(v) > 0.5 ? `${v > 0 ? '-' : '+'}${Math.abs(v).toFixed(0)}%` : '-'
-}
+const visible = computed(() => filterMistakes(props.nodes, props.threshold, props.playerFilter)
+  .slice()
+  .sort((a, b) => (b.points_lost ?? 0) - (a.points_lost ?? 0)))
 </script>
 
 <style scoped>
 .mistake-table {
-  background: rgba(255,255,255,0.03);
-  border: 1px solid rgba(255,255,255,0.06);
-  border-radius: 12px;
-  padding: 16px;
+  min-width: 0;
 }
-.header { font-size: 13px; font-weight: 600; color: #d1d5db; margin-bottom: 8px; }
-.count { font-weight: 400; color: #6b7280; }
-.threshold { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
-.threshold input { width: 100px; accent-color: #f97316; }
-.val { font-size: 11px; color: #6b7280; }
-.controls { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.table-wrap { max-height: 320px; overflow-y: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-th { color: #6b7280; font-weight: 500; text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); }
-td { padding: 5px 8px; color: #d1d5db; border-bottom: 1px solid rgba(255,255,255,0.03); }
-tr { cursor: pointer; transition: background 0.15s; }
-tr:hover { background: rgba(255,255,255,0.04); }
-tr.current { background: rgba(96,165,250,0.1); }
+
+.table-wrap {
+  max-height: 344px;
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 480px;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+td {
+  padding: var(--space-3);
+  border-top: var(--border-width) solid var(--color-border);
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+tbody tr {
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+tbody tr:hover,
+tbody tr.current {
+  background: var(--color-accent-soft);
+}
+
 .stone {
   display: inline-block;
-  width: 14px; height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   vertical-align: middle;
 }
-.stone.black { background: radial-gradient(circle at 40% 40%, #444, #111); }
-.stone.white { background: radial-gradient(circle at 40% 40%, #fff, #ccc); border: 1px solid rgba(0,0,0,0.15); }
-.depth-col { font-weight: 600; color: #e5e7eb; }
-.loss-high { color: #ef4444; font-weight: 600; }
-.loss-mid { color: #f97316; font-weight: 600; }
-.loss-low { color: #eab308; }
-.wr-bad { color: #f87171; font-weight: 600; }
-.rec-col { color: #6b7280; }
+
+.stone.black { background: var(--color-black-stone); }
+.stone.white { background: var(--color-white-stone); border: 1px solid var(--color-border-strong); }
+.depth-col { font-weight: 650; }
+.loss-high { color: var(--color-danger); font-weight: 650; }
+.loss-mid { color: var(--color-warning); font-weight: 650; }
+.loss-low { color: #8b7a4e; }
+.wr-bad { color: var(--color-danger); font-weight: 600; }
+.rec-col { color: var(--color-text-secondary); }
+.empty-cell {
+  padding: var(--space-6) var(--space-3);
+  color: var(--color-text-secondary);
+  text-align: center;
+  cursor: default;
+}
 </style>

@@ -3,11 +3,17 @@
 import os
 import re
 import threading
+import time
 
 from katrain.core.game_node import GameNode
 
 
 _katrain = None
+_auto_saver = None
+_history_analysis = None
+_delete_lock = threading.Lock()
+_navigation_lock = threading.Lock()
+_navigation_sequence = 0
 
 
 def set_katrain(katrain):
@@ -145,15 +151,29 @@ def _compute_rank(game):
 
 def build_app():
     """构建 FastAPI 应用（在独立线程中调用）"""
-    from fastapi import FastAPI
+    global _auto_saver, _history_analysis
+    from fastapi import FastAPI, HTTPException
     from fastapi.middleware.cors import CORSMiddleware
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 
     app = FastAPI(title="GoReview API")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
     class NavRequest(BaseModel):
         depth: int
+        game_id: str | None = None
+        record_id: int | None = None
+        focus: bool = False
+        review: bool = True
+
+    class ReviewSessionRequest(BaseModel):
+        action: str
+        game_id: str | None = None
+
+    class HistoryAnalysisRequest(BaseModel):
+        depth: int = 0
+        moves: list[str] = Field(default_factory=list)
+        visits: int | None = None
 
     @app.get("/api/game/meta")
     def get_meta():
@@ -162,6 +182,7 @@ def build_app():
         if not game or not game.root:
             return {}
         return {
+            "game_id": game.game_id,
             "black_name": _clean_name(katrain.players_info["B"].name or ""),
             "white_name": _clean_name(katrain.players_info["W"].name or ""),
             "total_moves": _count_moves(game),
@@ -188,96 +209,287 @@ def build_app():
         katrain = _katrain
         game = katrain and katrain.game
         if game and game.current_node:
-            return {"depth": game.current_node.depth}
-        return {"depth": 0}
+            return {
+                "depth": game.current_node.depth,
+                "game_id": game.game_id,
+                "archive_record_id": getattr(game, "archive_record_id", None),
+                "insert_mode": bool(game.insert_mode),
+            }
+        return {"depth": 0, "game_id": None, "archive_record_id": None, "insert_mode": False}
+
+    @app.post("/api/game/review/session")
+    def review_session(req: ReviewSessionRequest):
+        katrain = _katrain
+        game = katrain and katrain.game
+        if not game or not game.root:
+            return {"ok": False, "status": "no_game"}
+        if req.game_id and req.game_id != game.game_id:
+            return {"ok": False, "status": "game_changed"}
+        if req.action == "stop":
+            katrain._web_review_until = 0
+            return {"ok": True, "status": "stopped"}
+        if req.action not in {"start", "heartbeat"}:
+            return {"ok": False, "status": "invalid_action"}
+        katrain._web_review_until = time.time() + 30
+        return {"ok": True, "status": "active", "expires_at": katrain._web_review_until}
+
+    @app.get("/api/game/snapshot")
+    def get_snapshot(depth: int):
+        from katrain.gui.game_snapshot import SnapshotError, build_snapshot
+        game = _katrain and _katrain.game
+        try:
+            return build_snapshot(game, depth)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/game/live-snapshot")
+    def get_live_snapshot():
+        from katrain.gui.game_snapshot import SnapshotError, build_current_snapshot
+        game = _katrain and _katrain.game
+        try:
+            return build_current_snapshot(game)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/game/variation")
+    def get_variation(depth: int, moves: str = ""):
+        from katrain.gui.game_snapshot import SnapshotError, build_variation_snapshot
+        game = _katrain and _katrain.game
+        try:
+            return build_variation_snapshot(game, depth, [move for move in moves.split(",") if move])
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
     @app.post("/api/game/navigate")
     def navigate(req: NavRequest):
-        katrain = _katrain
-        game = katrain and katrain.game
-        if not game or not game.root:
-            return {"ok": False}
+        global _navigation_sequence
+        from types import SimpleNamespace
 
-        node = game.root
-        while node and node.depth < req.depth:
-            if node.children:
-                node = node.children[0]
-            else:
-                break
+        from katrain.core.game import KaTrainSGF
+        from katrain.gui.database import get_game_archive, get_game_record
+        from katrain.gui.game_snapshot import SnapshotError, _mainline_node
 
-        if node and node.depth == req.depth:
+        with _navigation_lock:
+            _navigation_sequence += 1
+            request_id = _navigation_sequence
+            katrain = _katrain
+            game = katrain and katrain.game
+            if not game or not game.root:
+                return {"ok": False, "status": "no_game", "depth": None}
+            if req.game_id and req.record_id is None and req.game_id != game.game_id:
+                return {"ok": False, "status": "game_changed", "depth": game.current_node.depth}
+            if game.insert_mode:
+                return {"ok": False, "status": "insert_mode", "depth": game.current_node.depth}
+
+            history = req.record_id is not None
+            record = None
+            move_tree = None
+            navigation_game = game
+            if history:
+                if getattr(game, "archive_record_id", None) != req.record_id:
+                    record = get_game_record(req.record_id)
+                    archive = get_game_archive(req.record_id) if record else None
+                    if not record or not archive or not archive["sgf"]:
+                        return {"ok": False, "status": "record_not_found", "depth": game.current_node.depth}
+                    try:
+                        move_tree = KaTrainSGF.parse_sgf(archive["sgf"])
+                    except Exception as error:
+                        return {
+                            "ok": False,
+                            "status": "invalid_sgf",
+                            "error": str(error),
+                            "depth": game.current_node.depth,
+                        }
+                    navigation_game = SimpleNamespace(
+                        root=move_tree,
+                        game_id=f"archive:{req.record_id}",
+                        _lock=threading.Lock(),
+                    )
+
+            try:
+                _root, target, _total_moves, game_id = _mainline_node(navigation_game, req.depth)
+            except SnapshotError as error:
+                return {"ok": False, "status": "invalid_depth", "error": str(error), "depth": game.current_node.depth}
+
+            if req.review:
+                katrain._web_review_until = time.time() + 30
+
             from kivy.clock import Clock
-            target = node
-            Clock.schedule_once(lambda _dt: game.set_current_node(target), 0)
-            Clock.schedule_once(lambda _dt: katrain.update_state(), 0.05)
-            Clock.schedule_once(lambda _dt: _focus_katrain(katrain), 0.1)
-            return {"ok": True}
+            finished = threading.Event()
+            expired = False
+            result = {"ok": False, "status": "timeout", "depth": game.current_node.depth}
 
-        return {"ok": False}
+            def apply_navigation(_dt):
+                nonlocal expired
+                if expired or request_id != _navigation_sequence:
+                    result.update({"ok": False, "status": "stale", "depth": None})
+                    finished.set()
+                    return
+                if not history and katrain.game is not game:
+                    result.update({"ok": False, "status": "game_changed", "depth": None})
+                    finished.set()
+                    return
+                if history and move_tree is None and katrain.game is not game:
+                    result.update({"ok": False, "status": "game_changed", "depth": None})
+                    finished.set()
+                    return
+                try:
+                    active_game = katrain.game
+                    if history and move_tree is not None:
+                        katrain._do_new_game(
+                            move_tree=move_tree,
+                            analyze_fast=True,
+                            sgf_filename=record["sgf_filename"] or "",
+                        )
+                        active_game = katrain.game
+                        active_game.archive_record_id = req.record_id
+                        active_game.suppress_auto_save = True
+                    if active_game.insert_mode:
+                        result.update({"ok": False, "status": "insert_mode", "depth": active_game.current_node.depth})
+                    else:
+                        active_game.set_current_node(target)
+                        result.update({
+                            "ok": True,
+                            "status": "navigated",
+                            "depth": active_game.current_node.depth,
+                            "game_id": active_game.game_id,
+                            "record_id": req.record_id,
+                            "history": history,
+                        })
+                        katrain.update_state(redraw_board=True)
+                        if req.focus:
+                            _focus_katrain(katrain)
+                except Exception as error:
+                    result.update({
+                        "ok": False,
+                        "status": "error",
+                        "error": str(error),
+                        "depth": katrain.game.current_node.depth if katrain.game else None,
+                    })
+                finished.set()
 
-    # ── 棋手数据库 ──
-    from katrain.gui.database import (
-        init_db, upsert_player, save_game_record,
-        list_players, get_player, get_player_trend,
-        get_game_result, get_game_date,
+            Clock.schedule_once(apply_navigation, 0)
+            finished.wait(2)
+            if not finished.is_set():
+                expired = True
+                result.update({"ok": False, "status": "timeout", "depth": game.current_node.depth})
+            return {
+                **result,
+                "game_id": result.get("game_id", game_id),
+                "record_id": req.record_id,
+                "history": history,
+            }
+
+    from katrain.gui.game_archive import (
+        GameAutoSaver, saved_game_detail, saved_game_review, saved_game_snapshot, saved_game_variation,
     )
-    from pydantic import BaseModel as BM
+    from katrain.gui.history_analysis import HistoryAnalysisManager
+    from katrain.gui.database import (
+        init_db, list_players, get_player, get_player_trend,
+        delete_game_records, get_game_delete_record_ids, get_game_record,
+    )
+    from fastapi.responses import PlainTextResponse
     init_db()
+    if _auto_saver is None or _auto_saver.katrain is not _katrain:
+        _auto_saver = GameAutoSaver(_katrain)
+    if _history_analysis is None or _history_analysis.katrain is not _katrain:
+        _history_analysis = HistoryAnalysisManager(_katrain)
 
-    class SaveRequest(BM):
-        pass
+    @app.get("/api/players/archive/status")
+    def archive_status():
+        return _auto_saver.status()
 
     @app.post("/api/players/save")
     def save_players():
-        katrain = _katrain
-        game = katrain and katrain.game
-        if not game or not game.root:
-            return {"ok": False, "error": "没有加载棋谱"}
-        rank = _compute_rank(game)
-        date = get_game_date(game)
-        result = get_game_result(game)
-
-        # 从 rank text 中提取 stats
-        def extract_stats(player):
-            info = rank[player]
-            text = f"{info.get('label','')} {info.get('stats','')} (ELO {info.get('elo','')})"
-            m = re.search(r'失分:(\d+\.?\d*)', text)
-            avg_loss = float(m.group(1)) if m else 0
-            m2 = re.search(r'首选:(\d+\.?\d*)', text)
-            top1 = float(m2.group(1)) if m2 else 0
-            m3 = re.search(r'(\d+)手', text)
-            moves = int(m3.group(1)) if m3 else 0
-            return int(info.get("elo") or 0), info.get("label", ""), avg_loss, top1, moves
-
-        sgf_name = ""
         try:
-            from katrain.core.game import KaTrainSGF
-            sgf_name = getattr(game, "_sgf_path", "") or ""
-        except Exception:
-            pass
+            return _auto_saver.save_now()
+        except Exception as error:
+            return {"ok": False, "saved": [], "error": str(error)}
 
-        saved = []
-        for bw, player_key in [("B", "black"), ("W", "white")]:
-            name = katrain.players_info[bw].name or "未命名"
-            name = re.sub(r'\[/?[^\[\]]*\]|<[^>]*>', '', name).strip()
-            name = re.sub(r'\s*\([^)]*\d+[kKdD][^)]*\)\s*$', '', name).strip()
-            if not name:
-                continue
-            opp = katrain.players_info["W" if bw == "B" else "B"].name or "对手"
-            opp = re.sub(r'\[/?[^\[\]]*\]|<[^>]*>', '', opp).strip()
-            opp = re.sub(r'\s*\([^)]*\d+[kKdD][^)]*\)\s*$', '', opp).strip()
-            elo, label, avg_loss, top1, moves = extract_stats(player_key)
-            pid = upsert_player(name)
-            if pid:
-                save_game_record(
-                    player_id=pid, opponent_name=opp, color=bw, game_date=date,
-                    estimated_elo=elo, rank_label=label,
-                    avg_points_lost=avg_loss, top1_match_rate=top1,
-                    analyzed_moves=moves, game_result=result,
-                    sgf_filename=sgf_name,
-                )
-                saved.append(name)
-        return {"ok": True, "saved": saved}
+    @app.get("/api/players/games/{record_id}")
+    def get_saved_game(record_id: int):
+        detail = saved_game_detail(record_id)
+        if not detail:
+            raise HTTPException(status_code=404, detail="未找到该对局记录")
+        return detail
+
+    @app.delete("/api/players/games/{record_id}")
+    def delete_saved_game(record_id: int):
+        with _delete_lock:
+            record = get_game_record(record_id)
+            if not record:
+                raise HTTPException(status_code=404, detail="未找到该对局记录")
+            record_ids = get_game_delete_record_ids(record_id)
+            analysis_token = _history_analysis.discard(record_ids)
+            save_token = _auto_saver.forget_records(record_ids, record["sgf_filename"] or "")
+            try:
+                deleted = delete_game_records(record_id)
+            except Exception:
+                _history_analysis.allow_records(analysis_token)
+                _auto_saver.unforget_records(save_token)
+                raise
+            if not deleted:
+                raise HTTPException(status_code=404, detail="未找到该对局记录")
+            return deleted
+
+    @app.get("/api/players/games/{record_id}/review")
+    def get_saved_review(record_id: int):
+        from katrain.gui.game_snapshot import SnapshotError
+        try:
+            return saved_game_review(record_id)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/players/games/{record_id}/snapshot")
+    def get_saved_snapshot(record_id: int, depth: int):
+        from katrain.gui.game_snapshot import SnapshotError
+        try:
+            return saved_game_snapshot(record_id, depth)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/players/games/{record_id}/variation")
+    def get_saved_variation(record_id: int, depth: int, moves: str = ""):
+        from katrain.gui.game_snapshot import SnapshotError
+        try:
+            return saved_game_variation(record_id, depth, [move for move in moves.split(",") if move])
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.post("/api/players/games/{record_id}/analyze")
+    def analyze_saved_game(record_id: int, req: HistoryAnalysisRequest):
+        from katrain.gui.game_snapshot import SnapshotError
+        try:
+            return _history_analysis.submit(record_id, req.depth, req.moves, req.visits)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/players/games/{record_id}/analysis/{job_id}")
+    def get_saved_analysis(record_id: int, job_id: str):
+        from katrain.gui.game_snapshot import SnapshotError
+        try:
+            return _history_analysis.status(job_id)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.delete("/api/players/games/{record_id}/analysis/{job_id}")
+    def cancel_saved_analysis(record_id: int, job_id: str):
+        from katrain.gui.game_snapshot import SnapshotError
+        try:
+            return _history_analysis.cancel(job_id)
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/players/games/{record_id}/sgf", response_class=PlainTextResponse)
+    def get_saved_sgf(record_id: int):
+        from katrain.gui.game_archive import get_game_archive
+        archive = get_game_archive(record_id)
+        if not archive or not archive["sgf"]:
+            raise HTTPException(status_code=404, detail="该对局记录没有保存棋谱")
+        return PlainTextResponse(
+            archive["sgf"],
+            headers={"Content-Disposition": f'attachment; filename="game-{record_id}.sgf"'},
+        )
 
     @app.get("/api/players")
     def get_players():
@@ -292,6 +504,16 @@ def build_app():
         return get_player_trend(player_id)
 
     return app
+
+
+def start_archive(katrain):
+    from katrain.gui.game_archive import GameAutoSaver
+    global _auto_saver
+    if _auto_saver is None or _auto_saver.katrain is not katrain:
+        if _auto_saver is not None:
+            _auto_saver.stop()
+        _auto_saver = GameAutoSaver(katrain)
+    _auto_saver.start()
 
 
 def run_server(katrain, host="0.0.0.0", port=8765):

@@ -9,6 +9,39 @@ from katrain.core.constants import SGF_INTERNAL_COMMENTS_MARKER
 from katrain.gui.kivyutils import BackgroundMixin
 
 
+def analyze_rank(game):
+    stats = {
+        player: {"total": 0, "points": [], "top1": 0}
+        for player in ("B", "W")
+    }
+    node = game.root if game and game.root else None
+    while node:
+        if node.depth > 0 and node.player in stats:
+            item = stats[node.player]
+            item["total"] += 1
+            points_lost = getattr(node, "points_lost", None)
+            if points_lost is not None:
+                item["points"].append(max(0.0, float(points_lost)))
+                item["top1"] += int(RankCard._is_top1(node))
+        node = node.ordered_children[0] if node.children else None
+
+    result = {}
+    for player, item in stats.items():
+        count = len(item["points"])
+        avg_loss = sum(item["points"]) / count if count else 0.0
+        top1_rate = item["top1"] / count * 100 if count else 0.0
+        elo = RankCard._calculate_elo2(avg_loss, top1_rate) if count else 0
+        result[player] = {
+            "label": RankCard._elo_to_label(elo) if count else "--",
+            "elo": elo,
+            "avg_points_lost": avg_loss,
+            "top1_match_rate": top1_rate,
+            "analyzed_moves": count,
+            "total_moves": item["total"],
+        }
+    return result
+
+
 class RankCard(MDBoxLayout, BackgroundMixin):
     """实时棋力评估卡片，根据 KataGo 分析数据估算棋手段位。"""
 
@@ -23,62 +56,21 @@ class RankCard(MDBoxLayout, BackgroundMixin):
             self._clear()
             return
 
-        total_moves = {"B": 0, "W": 0}
-        with_points_lost = {"B": 0, "W": 0}
-        points_lost_vals = {"B": [], "W": []}
-        top1_matches = {"B": 0, "W": 0}
-
-        node = game.root
-        while node:
-            if node.depth > 0:
-                player = node.player
-                if player in ("B", "W"):
-                    total_moves[player] += 1
-
-                    # 获取当前局面的胜率
-                    winrate = 0.5
-                    # if node.parent and node.parent.analysis_exists:
-                    #     # 获取这步棋下之前的局面胜率
-                    #     root_info = node.parent.analysis.get("root", {})
-                    #     winrate = root_info.get("winrate", 0.5)
-
-                    # 只有在胜负未分的阶段（胜率在 5% 到 95% 之间），才计入失分统计！
-                    if 0.05<=winrate and winrate < 0.96:
-                        # 【核心修复1】：删除 if node.analysis_exists: 判断！
-                        # 直接获取 KaTrain 原生计算好的 points_lost 属性，这就是 F3 面板的数据源
-                        pl = getattr(node, "points_lost", None)
-                        
-                        if pl is not None:
-                            # F3 逻辑：所有计算进失分的节点都算作有效分析，且失分最小为 0
-                            points_lost_vals[player].append(max(0.0, float(pl)))
-                            with_points_lost[player] += 1
-
-                            # 【核心修复2】：只有在有失分数据(有分析)时，才判断是否为 Top 1
-                            if self._is_top1(node):
-                                top1_matches[player] += 1
-
-            if node.children:
-                node = node.ordered_children[0]
-            else:
-                break
-
-        names = {
-            "B": self._get_player_name(game, "B"),
-            "W": self._get_player_name(game, "W"),
-        }
-
+        calculated = analyze_rank(game)
+        names = {player: self._get_player_name(game, player) for player in ("B", "W")}
         self._display(stats={
-            p: {
-                "total": total_moves[p],
-                "analyzed": with_points_lost[p],  # 直接使用 with_points_lost 作为有效分析数
-                "valid": with_points_lost[p],
-                "points": points_lost_vals[p],
-                "top1": top1_matches[p],
+            player: {
+                "total": item["total_moves"],
+                "analyzed": item["analyzed_moves"],
+                "valid": item["analyzed_moves"],
+                "avg_loss": item["avg_points_lost"],
+                "top1_rate": item["top1_match_rate"],
             }
-            for p in ("B", "W")
+            for player, item in calculated.items()
         }, names=names)
 
-    def _is_top1(self, node):
+    @staticmethod
+    def _is_top1(node):
         """精准比对实际落子与引擎第一候选点，兼容对象与字符串类型"""
         if not node or not node.move or not node.parent:
             return False
@@ -155,9 +147,8 @@ class RankCard(MDBoxLayout, BackgroundMixin):
                     f"{prefix}(等待分析...  {s['analyzed']}/{s['total']}手)")
                 continue
 
-            pts = s["points"]
-            avg_loss = sum(pts) / len(pts)
-            top1_rate = s["top1"] / len(pts) * 100
+            avg_loss = s["avg_loss"]
+            top1_rate = s["top1_rate"]
             elo = self._calculate_elo2(avg_loss,top1_rate)
             # elo = self._calculate_elo(avg_loss,top1_rate)
             label = self._elo_to_label(elo)

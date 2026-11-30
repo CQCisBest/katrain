@@ -9,6 +9,7 @@ import threading
 import time
 import traceback
 from typing import Callable, Dict, List, Optional
+from weakref import WeakSet
 
 from kivy.utils import platform as kivy_platform
 
@@ -121,6 +122,7 @@ class KataGoEngine(BaseEngine):
 
         self.allow_recovery = self.config.get("allow_recovery", True)  # if false, don't give popups
         self.queries = {}  # outstanding query id -> start time and callback
+        self._terminated_nodes = WeakSet()
         self.ponder_query = None
         self.query_counter = 0
         self.katago_process = None
@@ -208,7 +210,9 @@ class KataGoEngine(BaseEngine):
         if lock:
             with self.thread_lock:
                 return self.terminate_queries(only_for_node=only_for_node, lock=False)
-        for query_id, (_, _, _, _, node) in list(self.queries.items()):
+        if only_for_node is not None:
+            self._terminated_nodes.add(only_for_node)
+        for query_id, (_, _, _, _, node, _) in list(self.queries.items()):
             if only_for_node is None or only_for_node is node:
                 self.terminate_query(query_id)
 
@@ -319,7 +323,7 @@ class KataGoEngine(BaseEngine):
                             f"Query result {query_id} discarded -- recent new game or node reset?", OUTPUT_DEBUG
                         )
                     continue
-                callback, error_callback, start_time, next_move, _ = self.queries[query_id]
+                callback, error_callback, start_time, next_move, _, notify = self.queries[query_id]
                 if "error" in analysis:
                     del self.queries[query_id]
                     if error_callback:
@@ -347,7 +351,7 @@ class KataGoEngine(BaseEngine):
                     except Exception as e:
                         self.katrain.log(f"Error in engine callback for query {query_id}: {e}", OUTPUT_ERROR)
                         traceback.print_exc()
-                if getattr(self.katrain, "update_state", None):  # easier mocking etc
+                if notify and getattr(self.katrain, "update_state", None):
                     self.katrain.update_state()
             except Exception as e:
                 self.katrain.log(f"Unexpected exception {e} while processing KataGo output {line}", OUTPUT_ERROR)
@@ -356,13 +360,15 @@ class KataGoEngine(BaseEngine):
     def _write_stdin_thread(self):  # flush only in a thread since it returns only when the other program reads
         while self.katago_process is not None:
             try:
-                query, callback, error_callback, next_move, node = self.write_queue.get(block=True, timeout=0.1)
+                query, callback, error_callback, next_move, node, notify = self.write_queue.get(block=True, timeout=0.1)
             except queue.Empty:
                 continue
             with self.thread_lock:
                 if "id" not in query:
                     self.query_counter += 1
                     query["id"] = f"QUERY:{str(self.query_counter)}"
+                if node in self._terminated_nodes:
+                    continue
 
                 ponder = query.pop(self.PONDER_KEY, False)
                 if ponder:  # handle pondering in here to be in lock and such
@@ -384,7 +390,7 @@ class KataGoEngine(BaseEngine):
 
                 terminate = query.get("action") == "terminate"
                 if not terminate:
-                    self.queries[query["id"]] = (callback, error_callback, time.time(), next_move, node)
+                    self.queries[query["id"]] = (callback, error_callback, time.time(), next_move, node, notify)
                 tag = "ponder " if ponder else ("terminate " if terminate else "")
                 self.katrain.log(f"Sending {tag}query {query['id']}: {json.dumps(query)}", OUTPUT_DEBUG)
                 try:
@@ -394,8 +400,8 @@ class KataGoEngine(BaseEngine):
                     self.katrain.log(f"Exception in writing to katago: {e}", OUTPUT_DEBUG)
                     return  # some other thread will take care of this
 
-    def send_query(self, query, callback, error_callback, next_move=None, node=None):
-        self.write_queue.put((query, callback, error_callback, next_move, node))
+    def send_query(self, query, callback, error_callback, next_move=None, node=None, notify=True):
+        self.write_queue.put((query, callback, error_callback, next_move, node, notify))
 
     def request_analysis(
         self,
@@ -414,7 +420,10 @@ class KataGoEngine(BaseEngine):
         extra_settings: Optional[Dict] = None,
         include_policy=True,
         report_every: Optional[float] = None,
+        notify=True,
     ):
+        with self.thread_lock:
+            self._terminated_nodes.discard(analysis_node)
         nodes = analysis_node.nodes_from_root
         moves = [m for node in nodes for m in node.moves]
         initial_stones = [m for node in nodes for m in node.placements]
@@ -487,5 +496,5 @@ class KataGoEngine(BaseEngine):
             query["reportDuringSearchEvery"] = report_every
         if avoid:
             query["avoidMoves"] = avoid
-        self.send_query(query, callback, error_callback, next_move, analysis_node)
+        self.send_query(query, callback, error_callback, next_move, analysis_node, notify=notify)
         analysis_node.analysis_visits_requested = max(analysis_node.analysis_visits_requested, visits)

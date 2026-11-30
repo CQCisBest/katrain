@@ -114,7 +114,7 @@ from katrain.gui.badukpan import AnalysisControls, BadukPanControls, BadukPanWid
 from katrain.gui.controlspanel import ControlsPanel  # noqa F401
 from katrain.gui.rank_card import RankCard  # noqa F401
 from katrain.gui.mistake_list import MistakeList  # noqa F401
-from katrain.gui.api_server import start_server
+from katrain.gui.api_server import start_archive, start_server
 
 
 class KaTrainGui(Screen, KaTrainBase):
@@ -216,6 +216,7 @@ class KaTrainGui(Screen, KaTrainBase):
 
         MDApp.get_running_app().root_window.bind(focus=set_focus_event)
 
+        start_archive(self)
         try:
             start_server(self)
             self.log("API server started at http://localhost:8765")
@@ -282,7 +283,8 @@ class KaTrainGui(Screen, KaTrainBase):
         if not self.game or not self.game.current_node:
             return
         cn = self.game.current_node
-        if not self.contributing:
+        web_review_active = getattr(self, "_web_review_until", 0) > time.time()
+        if not self.contributing and not web_review_active:
             last_player, next_player = self.players_info[cn.player], self.players_info[cn.next_player]
             if self.play_analyze_mode == MODE_PLAY and self.nav_drawer.state != "open" and self.popup_open is None:
                 points_lost = cn.points_lost
