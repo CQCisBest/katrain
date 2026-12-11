@@ -1,55 +1,81 @@
 <template>
   <div class="settings-page">
-    <Panel title="棋盘外观" description="选择古风棋盘与棋子质感，设置会自动保存在本机。">
-      <div class="settings-grid">
-        <div class="theme-list" role="radiogroup" aria-label="棋盘风格">
-          <button
-            v-for="item in themeList"
-            :key="item.id"
-            class="theme-option"
-            :class="{ active: boardTheme === item.id }"
-            type="button"
-            role="radio"
-            :aria-checked="boardTheme === item.id"
-            @click="selectTheme(item.id)"
-          >
-            <span class="theme-swatch" :style="{ background: `radial-gradient(circle at 35% 30%, ${item.surface}, ${item.surfaceEdge})` }">
-              <span class="swatch-stone black"></span>
-              <span class="swatch-stone white"></span>
+    <div class="settings-stack">
+      <Panel title="复盘偏好" description="影响恶手判定、关键手高亮与桌面联动，保存后立即生效。">
+        <div class="pref-rows">
+          <label class="pref-row">
+            <span class="pref-label">
+              <strong>失误阈值</strong>
+              <small>目数损失达到该值的着手被记为恶手；关键手与走势红点也按此缩放。</small>
             </span>
-            <span class="theme-copy">
-              <strong>{{ item.label }}</strong>
-              <small>{{ item.description }}</small>
+            <span class="pref-control">
+              <input v-model.number="settings.mistakeThreshold" type="range" min="0" max="15" step="0.5" />
+              <output class="numeric">≥ {{ settings.mistakeThreshold.toFixed(1) }} 目</output>
             </span>
-            <span class="theme-check" aria-hidden="true">{{ boardTheme === item.id ? '✓' : '' }}</span>
-          </button>
+          </label>
+          <label class="pref-row">
+            <span class="pref-label">
+              <strong>KaTrain 联动</strong>
+              <small>开启后网页复盘翻手会同步桌面端局面；关闭则只浏览保存的数据。</small>
+            </span>
+            <span class="pref-control">
+              <input v-model="settings.syncKaTrain" type="checkbox" />
+            </span>
+          </label>
         </div>
+      </Panel>
 
-        <div class="preview-panel">
-          <div class="preview-heading">
-            <div><h2>实时预览</h2><p>{{ currentTheme.label }} · 13 路示意棋盘</p></div>
-            <span class="saved-badge">已自动保存</span>
+      <Panel title="棋盘外观" description="选择古风棋盘与棋子质感，设置会自动保存在本机。">
+        <div class="settings-grid">
+          <div class="theme-list" role="radiogroup" aria-label="棋盘风格">
+            <button
+              v-for="item in themeList"
+              :key="item.id"
+              class="theme-option"
+              :class="{ active: settings.boardTheme === item.id }"
+              type="button"
+              role="radio"
+              :aria-checked="settings.boardTheme === item.id"
+              @click="settings.boardTheme = item.id"
+            >
+              <span class="theme-swatch" :style="{ background: `radial-gradient(circle at 35% 30%, ${item.surface}, ${item.surfaceEdge})` }">
+                <span class="swatch-stone black"></span>
+                <span class="swatch-stone white"></span>
+              </span>
+              <span class="theme-copy">
+                <strong>{{ item.label }}</strong>
+                <small>{{ item.description }}</small>
+              </span>
+              <span class="theme-check" aria-hidden="true">{{ settings.boardTheme === item.id ? '✓' : '' }}</span>
+            </button>
           </div>
-          <GoBoard :position="samplePosition" :theme="boardTheme" />
-          <div class="feature-row">
-            <span>渐变高光</span><span>温润投影</span><span>古风纹理</span>
+
+          <div class="preview-panel">
+            <div class="preview-heading">
+              <div><h2>实时预览</h2><p>{{ currentTheme.label }} · 13 路示意棋盘</p></div>
+              <span class="saved-badge">已自动保存</span>
+            </div>
+            <GoBoard :position="samplePosition" />
+            <div class="feature-row">
+              <span>渐变高光</span><span>温润投影</span><span>古风纹理</span>
+            </div>
           </div>
         </div>
-      </div>
-    </Panel>
+      </Panel>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import type { SnapshotPosition } from '../types'
-import { boardThemes, loadBoardTheme, saveBoardTheme, type BoardThemeName } from '../utils/boardTheme'
+import { boardThemes } from '../utils/boardTheme'
+import { settings } from '../composables/useSettings'
 import GoBoard from '../components/GoBoard.vue'
 import Panel from '../components/Panel.vue'
 
-const boardTheme = ref<BoardThemeName>(loadBoardTheme())
 const themeList = Object.values(boardThemes)
-const currentTheme = computed(() => boardThemes[boardTheme.value])
+const currentTheme = computed(() => boardThemes[settings.boardTheme])
 
 const samplePosition = computed<SnapshotPosition>(() => {
   const size = 13
@@ -71,16 +97,20 @@ const samplePosition = computed<SnapshotPosition>(() => {
     captured: { B: 2, W: 3 },
   }
 })
-
-function selectTheme(theme: BoardThemeName) {
-  boardTheme.value = theme
-}
-
-watch(boardTheme, (theme) => saveBoardTheme(theme))
 </script>
 
 <style scoped>
 .settings-page { min-width: 0; }
+.settings-stack { display: flex; flex-direction: column; gap: var(--space-5); }
+.pref-rows { display: flex; flex-direction: column; gap: var(--space-4); }
+.pref-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); }
+.pref-label { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.pref-label strong { font-size: var(--text-sm); }
+.pref-label small { color: var(--color-text-secondary); font-size: var(--text-xs); line-height: 1.5; }
+.pref-control { display: flex; flex: 0 0 auto; align-items: center; gap: var(--space-3); }
+.pref-control input[type="range"] { width: 180px; accent-color: var(--color-accent); }
+.pref-control input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--color-accent); }
+.pref-control output { min-width: 74px; color: var(--color-text-secondary); font-size: var(--text-xs); }
 .settings-grid { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
 .theme-list { display: flex; flex-direction: column; gap: var(--space-3); }
 .theme-option { display: flex; width: 100%; align-items: center; gap: var(--space-3); padding: var(--space-3); text-align: left; background: var(--color-surface); border: var(--border-width) solid var(--color-border); border-radius: var(--radius-md); cursor: pointer; }

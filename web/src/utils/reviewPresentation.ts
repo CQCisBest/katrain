@@ -5,6 +5,7 @@ import type {
   SnapshotActualMove,
   SnapshotCandidate,
 } from '../types'
+import { settings } from '../composables/useSettings'
 
 export interface ReviewSelectionPoint extends SnapshotCandidate {
   isActual: boolean
@@ -12,11 +13,15 @@ export interface ReviewSelectionPoint extends SnapshotCandidate {
   isEngineCandidate: boolean
 }
 
-export function isBadActualMove(actual: SnapshotActualMove | null | undefined): boolean {
+export function isBadActualMove(actual: SnapshotActualMove | null | undefined, threshold = settings.mistakeThreshold): boolean {
   if (!actual) return false
   const loss = actual.points_lost ?? 0
   const swing = Math.abs(actual.winrate_lost_pct ?? 0)
-  return swing >= 10 || (loss >= 5 && swing >= 3)
+  return swing >= 10 || (loss >= threshold && swing >= 3)
+}
+
+export function badMoveRuleText(threshold = settings.mistakeThreshold): string {
+  return `失分达到 ${threshold.toFixed(1)} 目且局势仍有变化，或胜率损失达到 10 个百分点`
 }
 
 export function isActualRecommended(snapshot: GameSnapshot | null | undefined): boolean {
@@ -110,7 +115,6 @@ export function buildReviewMarks(
   snapshot: GameSnapshot,
   showPolicy: boolean,
   showLabels: boolean,
-  formatValue: (value: number | null | undefined, suffix?: string) => string,
 ): BoardMarker[] {
   const result: BoardMarker[] = []
   if (showPolicy && snapshot.analysis.policy.available) {
@@ -126,46 +130,49 @@ export function buildReviewMarks(
       })
     }
   }
-  const topVisits = Math.max(1, ...snapshot.analysis.candidates.map((candidate) => candidate.visits))
-  snapshot.analysis.candidates.slice(0, 6).forEach((candidate, index) => {
+  const recommendation = snapshot.analysis.recommendation
+  const winrates = [recommendation, ...snapshot.analysis.candidates]
+    .map((item) => item?.winrate_pct_for_mover)
+    .filter((value): value is number => value !== null && value !== undefined)
+  const bestWinrate = winrates.length ? Math.max(...winrates) : null
+  const lossFromBest = (winrate: number | null | undefined): number | null =>
+    winrate === null || winrate === undefined || bestWinrate === null ? null : bestWinrate - winrate
+  const actualCandidate = snapshot.next_move
+    ? snapshot.analysis.candidates.find((candidate) => candidate.move === snapshot.next_move?.gtp)
+    : undefined
+
+  snapshot.analysis.candidates.slice(0, 6).forEach((candidate) => {
     if (candidate.order === 0) return
-    const loss = candidate.points_lost ?? 0
     result.push({
       id: `candidate-${candidate.move}`,
       x: candidate.x,
       y: candidate.y,
       kind: 'candidate',
-      tone: loss >= 5 ? 'danger' : loss >= 1 ? 'neutral' : 'success',
-      opacity: 0.24 + Math.min(1, candidate.visits / topVisits) * 0.22,
-      radius: 0.2 + Math.min(1, candidate.visits / topVisits) * 0.14,
-      label: showLabels && index < 3 && candidate.move !== snapshot.next_move?.gtp
-        ? formatValue(candidate.winrate_pct_for_mover, '%')
-        : undefined,
+      winrate: showLabels ? candidate.winrate_pct_for_mover : undefined,
+      visits: showLabels ? candidate.visits : undefined,
+      loss: lossFromBest(candidate.winrate_pct_for_mover),
     })
   })
-  const recommendation = snapshot.analysis.recommendation
   if (recommendation) {
     result.push({
       id: 'recommendation',
       x: recommendation.x,
       y: recommendation.y,
       kind: 'recommended',
-      tone: 'success',
-      radius: 0.46,
-      label: showLabels
-        ? `${isActualRecommended(snapshot) ? '推荐=实际' : '推荐'} ${formatValue(recommendation.winrate_pct_for_mover, '%')}`
-        : undefined,
+      winrate: showLabels ? recommendation.winrate_pct_for_mover : undefined,
+      visits: showLabels ? recommendation.visits : undefined,
+      loss: lossFromBest(recommendation.winrate_pct_for_mover),
     })
   }
-  if (snapshot.next_move && !isActualRecommended(snapshot)) {
+  if (snapshot.next_move && !isActualRecommended(snapshot) && isBadActualMove(snapshot.next_move)) {
     result.push({
       id: 'actual-next',
       x: snapshot.next_move.x,
       y: snapshot.next_move.y,
       kind: 'actual',
-      tone: 'danger',
-      radius: 0.42,
-      label: showLabels ? `实际 ${formatValue(snapshot.next_move.winrate_pct_for_mover, '%')}` : undefined,
+      winrate: showLabels ? snapshot.next_move.winrate_pct_for_mover : undefined,
+      visits: showLabels ? actualCandidate?.visits ?? null : undefined,
+      loss: lossFromBest(snapshot.next_move.winrate_pct_for_mover),
     })
   }
   return result

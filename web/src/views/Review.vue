@@ -1,9 +1,14 @@
 <template>
   <div class="review-page">
     <div class="review-toolbar">
+      <div class="toolbar-status">
+        <span class="status-dot" aria-hidden="true"></span>
+        <strong class="numeric">{{ depth }} / {{ snapshot?.total_moves || 0 }}</strong>
+        <span>{{ displayPosition?.to_move === 'B' ? '黑棋' : '白棋' }}行棋</span>
+      </div>
       <div class="toolbar-actions">
         <details class="display-menu">
-          <summary>显示</summary>
+          <summary><span aria-hidden="true">◉</span> 显示</summary>
           <div class="display-options">
             <label><input v-model="showPolicy" type="checkbox" /> 策略点</label>
             <label><input v-model="showLabels" type="checkbox" /> 数值标签</label>
@@ -19,19 +24,31 @@
           @click="emit('toggleSync')"
         >
           <span class="status-dot" aria-hidden="true"></span>
-          {{ syncEnabled ? '联动已开启' : '仅网页复盘' }}
+          {{ syncEnabled ? '联动' : '仅网页' }}
         </button>
-        <RouterLink to="/settings" class="button button-secondary">棋盘设置</RouterLink>
+        <button class="toolbar-icon-button" type="button" title="刷新分析数据" aria-label="刷新分析数据" :disabled="loading" @click="emit('refresh')">
+          <span aria-hidden="true">↻</span>
+        </button>
+        <button class="toolbar-icon-button" type="button" :class="{ active: showTree }" :aria-pressed="showTree" title="着法树" aria-label="显示或隐藏着法树" @click="toggleTree">
+          <span aria-hidden="true">⑂</span>
+        </button>
+        <button class="toolbar-icon-button" type="button" title="保存棋手" aria-label="保存棋手" :disabled="saving || !nodes.length" @click="emit('save')">
+          <span aria-hidden="true">↓</span>
+        </button>
+        <RouterLink to="/settings" class="toolbar-icon-button" title="棋盘设置" aria-label="棋盘设置">
+          <span aria-hidden="true">⚙</span>
+        </RouterLink>
       </div>
     </div>
 
     <StateBlock v-if="reviewLoading && !snapshot" variant="loading" title="正在还原局面" description="正在读取棋盘、实际着法与推荐选点。" />
     <StateBlock v-else-if="reviewError && !snapshot" variant="error" title="复盘加载失败" :description="reviewError" @retry="emit('retryReview')" />
-    <StateBlock v-else-if="!snapshot" variant="empty" title="暂无复盘局面" description="请先从对局分析页选择一手或一个失误节点。" />
+    <StateBlock v-else-if="!snapshot" variant="empty" title="暂无复盘局面" description="请在 KaTrain 中加载 SGF 棋谱，分析数据会自动同步到本页。" />
 
     <template v-else>
       <div class="notice error" v-if="reviewError" role="status">{{ reviewError }}</div>
       <div class="notice warning" v-if="insertMode" role="status">KaTrain 处于插入模式，桌面联动暂不可用；网页复盘不受影响。</div>
+      <div class="notice" :class="archiveHint.includes('失败') ? 'error' : 'info'" v-if="archiveHint" role="status">{{ archiveHint }}</div>
 
       <div class="review-layout">
         <section class="board-column" aria-label="复盘棋盘">
@@ -39,7 +56,7 @@
             <div class="board-stage-header">
               <div>
                 <strong>当前局面</strong>
-                <span>{{ snapshot.board_size[0] }} × {{ snapshot.board_size[1] }} · {{ displayPosition.to_move === 'B' ? '黑棋' : '白棋' }}行棋</span>
+                <span>{{ snapshot.board_size[0] }} × {{ snapshot.board_size[1] }} · {{ displayPosition?.to_move === 'B' ? '黑棋' : '白棋' }}行棋</span>
               </div>
               <div class="board-toggles">
                 <label><input v-model="showPolicy" type="checkbox" /> 策略点</label>
@@ -47,11 +64,11 @@
                 <label title="展示引擎预测的领地与死子"><input v-model="showTerritory" type="checkbox" /> 领地 / 死子</label>
               </div>
             </div>
-            <GoBoard :position="displayPosition" :marks="marks" :show-territory="showTerritory" :move-numbers="variationMoveNumbers" interactive @board-click="handleBoardClick" />
+            <GoBoard v-if="displayPosition" :position="displayPosition" :marks="marks" :show-territory="showTerritory" :move-numbers="variationMoveNumbers" interactive @board-click="handleBoardClick" />
             <div class="board-hint">点击候选圆点播放推荐变化；点击空白交叉点可直接试下。</div>
             <div class="board-legend">
               <span><i class="legend-dot recommended"></i>推荐着</span>
-              <span><i class="legend-dot actual"></i>实际下一手</span>
+              <span><i class="legend-dot actual"></i>恶手（实际着）</span>
               <span><i class="legend-dot policy"></i>策略 / 候选</span>
               <span v-if="snapshot.next_move?.gtp === 'pass'" class="pass-badge">实际下一手：停一手</span>
             </div>
@@ -67,6 +84,19 @@
             <div class="board-caption">
               <span>{{ displayLastMoveText }}</span>
               <span>黑提 {{ displayCaptured.B }} · 白提 {{ displayCaptured.W }}</span>
+            </div>
+            <div v-if="showTree" class="tree-drawer" aria-label="着法树">
+              <div class="tree-drawer-head">
+                <strong>着法树</strong>
+                <span class="tree-hint">主线节点跳转；分支节点试下该变化。</span>
+                <button class="text-button" type="button" :disabled="treeLoading" @click="loadGameTree(true)">刷新</button>
+                <button class="text-button" type="button" @click="showTree = false">收起</button>
+              </div>
+              <div class="tree-drawer-body">
+                <div v-if="treeLoading" class="tree-loading" role="status">正在读取着法树…</div>
+                <div v-else-if="treeError" class="tree-loading" role="status">{{ treeError }}</div>
+                <MoveTree v-else :root="gameTree" :current-depth="depth" @select-mainline="emit('select', $event)" @preview-branch="previewTreeBranch" />
+              </div>
             </div>
           </section>
 
@@ -114,7 +144,7 @@
             </div>
 
             <div class="context-players">
-              <div class="context-player" :class="{ active: displayPosition.to_move === 'B' }">
+              <div class="context-player" :class="{ active: displayPosition?.to_move === 'B' }">
                 <span class="stone black" aria-hidden="true"></span>
                 <div class="player-copy">
                   <strong :title="meta?.black_name || '黑方'">{{ meta?.black_name || '黑方' }}</strong>
@@ -122,7 +152,7 @@
                 </div>
                 <span class="capture-count numeric">提 {{ displayCaptured.B }}</span>
               </div>
-              <div class="context-player" :class="{ active: displayPosition.to_move === 'W' }">
+              <div class="context-player" :class="{ active: displayPosition?.to_move === 'W' }">
                 <span class="stone white" aria-hidden="true"></span>
                 <div class="player-copy">
                   <strong :title="meta?.white_name || '白方'">{{ meta?.white_name || '白方' }}</strong>
@@ -150,6 +180,7 @@
             <div class="evaluation-metrics">
               <div><span>黑方目差</span><strong class="numeric">{{ formatValue(snapshot.analysis.before?.score_lead) }}</strong></div>
               <div><span>行棋方胜率</span><strong class="numeric">{{ formatValue(snapshot.analysis.before?.winrate_pct_for_mover, '%') }}</strong></div>
+              <div><span>着手后</span><strong class="numeric" :title="afterTitle">{{ afterSummary }}</strong></div>
               <div><span>引擎访问</span><strong class="numeric">{{ formatNumber(snapshot.analysis.before?.visits || 0) }}</strong></div>
             </div>
 
@@ -171,144 +202,68 @@
           <section class="analysis-workspace">
             <div class="analysis-tabs" role="tablist" aria-label="分析视图">
               <button id="tab-candidates" type="button" role="tab" aria-controls="panel-candidates" :aria-selected="activeTab === 'candidates'" :class="{ active: activeTab === 'candidates' }" @click="activeTab = 'candidates'">着法</button>
-              <button id="tab-mistakes" type="button" role="tab" aria-controls="panel-mistakes" :aria-selected="activeTab === 'mistakes'" :class="{ active: activeTab === 'mistakes' }" @click="activeTab = 'mistakes'">关键手</button>
+              <button id="tab-analysis" type="button" role="tab" aria-controls="panel-analysis" :aria-selected="activeTab === 'analysis'" :class="{ active: activeTab === 'analysis' }" @click="activeTab = 'analysis'">分析</button>
               <button id="tab-notes" type="button" role="tab" aria-controls="panel-notes" :aria-selected="activeTab === 'notes'" :class="{ active: activeTab === 'notes' }" @click="activeTab = 'notes'">笔记</button>
-              <button id="tab-chart" type="button" role="tab" aria-controls="panel-chart" :aria-selected="activeTab === 'chart'" :class="{ active: activeTab === 'chart' }" @click="activeTab = 'chart'">走势</button>
             </div>
 
             <div class="analysis-content">
               <section v-if="activeTab === 'candidates'" id="panel-candidates" role="tabpanel" aria-labelledby="tab-candidates">
-                <div class="section-heading">
-                  <div><h3>推荐选点</h3><p>包含实际落子；胜率与目差均为行棋方走该着之后的视角</p></div>
-                  <span class="subtle-badge">{{ selectionPoints.length }} 着</span>
-                </div>
-
-                <div class="candidate-head" aria-hidden="true">
-                  <span>#</span><span>着法</span><span>胜率</span><span>目差</span><span>失分</span><span class="candidate-visits">访问</span><span></span>
-                </div>
-                <div class="candidate-list">
-                  <button
-                    v-for="(point, index) in selectionPoints"
-                    :key="point.move"
-                    type="button"
-                    class="candidate-row"
-                    :class="{ actual: point.isActual, recommended: point.move === recommendation?.move, bad: point.isActual && isBadActual, selected: point.move === selectedCandidateMove }"
-                    @click="previewCandidate(point)"
-                  >
-                    <span class="candidate-order numeric">{{ point.isEngineCandidate ? index + 1 : '实' }}</span>
-                    <span class="candidate-move">
-                      <strong class="numeric">{{ point.move }}</strong>
-                      <small v-if="point.move === recommendation?.move">推荐</small>
-                      <small v-if="point.isActual" :class="{ 'actual-label': !isBadActual, 'bad-label': isBadActual }" :title="isBadActual ? '失分达到 5 目且局势仍有变化，或胜率损失达到 10 个百分点' : '实际落子'">{{ isBadActual ? '恶手' : '实际' }}</small>
-                    </span>
-                    <span class="numeric">{{ formatValue(point.winrate_pct_for_mover, '%') }}</span>
-                    <span class="numeric">{{ formatValue(point.score_lead_for_mover) }}</span>
-                    <span class="numeric candidate-loss" :class="lossClass(point.points_lost)">{{ formatValue(point.points_lost, ' 目') }}</span>
-                    <span class="numeric candidate-visits">{{ point.isEngineCandidate ? formatNumber(point.visits) : '—' }}</span>
-                    <span class="candidate-chevron" aria-hidden="true">›</span>
-                  </button>
-                  <div v-if="!selectionPoints.length" class="inline-empty">当前没有可用的推荐选点。</div>
-                </div>
-
-                <div v-if="selectedCandidate || variation" class="variation-detail">
-                  <div class="variation-detail-heading">
-                    <div>
-                      <span>正在试下</span>
-                      <strong class="numeric">{{ variationLabel || selectedCandidate?.move }}</strong>
-                    </div>
-                    <button v-if="variation" class="text-button" type="button" @click="exitVariation">返回主线</button>
-                  </div>
-                  <div v-if="selectedCandidate" class="variation-metrics">
-                    <div><span>胜率</span><strong class="numeric">{{ formatValue(selectedCandidate.winrate_pct_for_mover, '%') }}</strong></div>
-                    <div><span>目差</span><strong class="numeric">{{ formatValue(selectedCandidate.score_lead_for_mover) }}</strong></div>
-                    <div><span>失分</span><strong class="numeric" :class="lossClass(selectedCandidate.points_lost)">{{ formatValue(selectedCandidate.points_lost, ' 目') }}</strong></div>
-                  </div>
-                  <div class="pv-heading"><span>后续变化</span><span v-if="variation" class="numeric">{{ variationStep }} / {{ variation.steps.length }}</span></div>
-                  <div class="pv-sequence">
-                    <button
-                      v-for="(step, index) in pvSteps"
-                      :key="`${step.move}-${index}`"
-                      type="button"
-                      class="pv-step"
-                      :class="{ active: variation && variationStep === index + 1 }"
-                      @click="selectVariationStep(index + 1)"
-                    >
-                      <small class="numeric">{{ step.number }}</small>
-                      <i class="stone" :class="step.player === 'B' ? 'black' : 'white'" aria-hidden="true"></i>
-                      <strong class="numeric">{{ step.move }}</strong>
-                    </button>
-                    <span v-if="!pvSteps.length" class="inline-empty">该候选没有后续变化。</span>
-                  </div>
-                  <div v-if="variation" class="variation-transport">
-                    <span>试下不会写入 KaTrain 棋树</span>
-                    <div>
-                      <button class="icon-button" type="button" aria-label="回到变化起点" :disabled="variationStep === 0" @click="selectVariationStep(0)">⇤</button>
-                      <button class="icon-button" type="button" aria-label="变化上一步" :disabled="variationStep <= 0" @click="selectVariationStep(variationStep - 1)">←</button>
-                      <button class="icon-button" type="button" aria-label="变化下一步" :disabled="variationStep >= variation.steps.length" @click="selectVariationStep(variationStep + 1)">→</button>
-                    </div>
-                  </div>
-                </div>
+                <CandidateWorkbench
+                  :points="selectionPoints"
+                  :recommendation-move="recommendation?.move"
+                  :is-bad-actual="isBadActual"
+                  :selected-move="selectedCandidateMove"
+                  :selected-candidate="selectedCandidate"
+                  :variation="variation"
+                  :variation-step="variationStep"
+                  :variation-loading="variationLoading"
+                  :variation-label="variationLabel"
+                  :pv-steps="pvSteps"
+                  subtitle="包含实际落子；胜率与目差均为行棋方走该着之后的视角"
+                  transport-hint="试下不会写入 KaTrain 棋树"
+                  @preview="previewCandidate"
+                  @exit-variation="exitVariation"
+                  @step-variation="selectVariationStep"
+                />
               </section>
 
-              <section v-else-if="activeTab === 'mistakes'" id="panel-mistakes" role="tabpanel" aria-labelledby="tab-mistakes">
-                <div class="section-heading">
-                  <div><h3>关键手</h3><p>以胜率波动为主，过滤胜率已定后的目差噪声</p></div>
-                </div>
-                <div class="key-move-summary">
-                  <div><strong class="numeric">{{ allKeyMoves.length }}</strong><span>全部关键手</span></div>
-                  <div><strong class="numeric">{{ keyMoveStats.high }}</strong><span>严重转折</span></div>
-                  <div><strong class="numeric">{{ formatValue(keyMoveStats.maxSwing, '%') }}</strong><span>最大胜率损失</span></div>
-                </div>
-                <div class="key-move-filters">
-                  <div class="segmented-control" aria-label="按行棋方筛选">
-                    <button type="button" :class="{ active: keyMovePlayer === 'all' }" :aria-pressed="keyMovePlayer === 'all'" @click="keyMovePlayer = 'all'">全部</button>
-                    <button type="button" :class="{ active: keyMovePlayer === 'B' }" :aria-pressed="keyMovePlayer === 'B'" @click="keyMovePlayer = 'B'">黑方</button>
-                    <button type="button" :class="{ active: keyMovePlayer === 'W' }" :aria-pressed="keyMovePlayer === 'W'" @click="keyMovePlayer = 'W'">白方</button>
+              <section v-else-if="activeTab === 'analysis'" id="panel-analysis" role="tabpanel" aria-labelledby="tab-analysis">
+                <div class="analysis-panel">
+                  <div class="analysis-summary">
+                    <RankCard v-if="meta && rank" :name="meta.black_name" :info="rank.black" player="B" :active="playerFilter === 'B'" @select="setFilter(playerFilter === 'B' ? 'all' : 'B')" />
+                    <RankCard v-if="meta && rank" :name="meta.white_name" :info="rank.white" player="W" :active="playerFilter === 'W'" @select="setFilter(playerFilter === 'W' ? 'all' : 'W')" />
                   </div>
-                  <label class="check-filter"><input v-model="severeOnly" type="checkbox" />仅严重</label>
-                </div>
-                <div class="key-move-list">
-                  <button
-                    v-for="node in keyMoves"
-                    :key="node.depth"
-                    type="button"
-                    class="key-move-row"
-                    :class="{ current: depth === node.depth - 1, [keyMoveLevel(node) || 'low']: true }"
-                    @click="emit('select', Math.max(0, node.depth - 1))"
-                  >
-                    <span class="key-move-number numeric">{{ node.depth }}</span>
-                    <i class="stone" :class="node.player === 'B' ? 'black' : 'white'" aria-hidden="true"></i>
-                    <span class="key-move-copy"><strong class="numeric">{{ node.gtp }}</strong><small>推荐 {{ node.top_move || '—' }}</small></span>
-                    <span class="key-move-loss numeric" :title="`失分 ${formatValue(node.points_lost, ' 目')}`">{{ formatValue(node.points_lost, ' 目') }}</span>
-                    <span class="key-move-swing numeric" :title="`胜率损失 ${formatValue(Math.abs(node.wr_lost ?? 0), '%')}`">−{{ formatValue(Math.abs(node.wr_lost ?? 0), '%') }}</span>
-                    <i v-if="notedDepths.has(node.depth - 1)" class="note-indicator" title="该手已有笔记" aria-label="该手已有笔记"></i>
-                    <span v-else></span>
-                  </button>
-                  <div v-if="!keyMoves.length" class="inline-empty">当前筛选下没有关键手。</div>
+
+                  <div class="analysis-filter-bar">
+                    <div class="segmented-control" role="group" aria-label="棋手筛选">
+                      <button v-for="option in filterOptions" :key="option.value" type="button" :class="{ active: playerFilter === option.value }" :aria-pressed="playerFilter === option.value" @click="setFilter(option.value)">
+                        {{ option.label }}
+                      </button>
+                    </div>
+                    <label class="threshold-control">
+                      <span>失误阈值</span>
+                      <input v-model.number="threshold" type="range" min="0" max="15" step="0.5" />
+                      <output class="numeric">≥ {{ threshold.toFixed(1) }} 目</output>
+                    </label>
+                  </div>
+
+                  <Panel title="恶手分布" description="点击节点跳转到该手着手前的复盘局面。">
+                    <template #actions><span class="analysis-count numeric">{{ mistakeDepths.length }} 处</span></template>
+                    <MistakeAxis :nodes="nodes" :total-moves="meta?.total_moves || 0" :current-depth="depth" :player-filter="playerFilter" :threshold="threshold" @navigate="openAnalysisDepth" />
+                  </Panel>
+
+                  <Panel title="全局走势" description="点击曲线跳转到对应手数，红点为关键手。">
+                    <ReviewChart :nodes="nodes" :current-depth="depth" :mistake-depths="chartMistakeDepths" @select="emit('select', $event)" />
+                  </Panel>
+
+                  <Panel title="恶手列表" description="按失分从高到低排列。">
+                    <MistakeTable :nodes="nodes" :current-depth="depth" :player-filter="playerFilter" :threshold="threshold" @navigate="openAnalysisDepth" />
+                  </Panel>
                 </div>
               </section>
 
               <section v-else-if="activeTab === 'notes'" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes">
-                <div class="section-heading">
-                  <div><h3>复盘笔记</h3><p>内容自动保存在本机，无需手动提交</p></div>
-                  <span class="subtle-badge">{{ notedDepths.size }} 手已记</span>
-                </div>
-                <div class="note-section">
-                  <div class="note-heading"><label for="game-note">本局总结</label><span role="status">{{ gameNoteStatus }}</span></div>
-                  <textarea id="game-note" v-model="gameNote" rows="5" placeholder="记录本局策略、胜负原因和后续训练方向…" @input="scheduleGameNoteSave"></textarea>
-                </div>
-                <div class="note-section">
-                  <div class="note-heading"><label for="review-note">当前手笔记</label><span role="status">{{ noteStatus }}</span></div>
-                  <textarea id="review-note" v-model="note" rows="8" :placeholder="`记录第 ${depth} 手的想法、疑问或替代方案…`" @input="scheduleMoveNoteSave"></textarea>
-                </div>
-                <p class="local-note">笔记只存储在当前浏览器中，不会上传或写入棋谱。</p>
-              </section>
-
-              <section v-else id="panel-chart" role="tabpanel" aria-labelledby="tab-chart">
-                <div class="section-heading">
-                  <div><h3>全局走势</h3><p>点击曲线跳转，红点标记会改变局势的关键手</p></div>
-                </div>
-                <ReviewChart :nodes="nodes" :current-depth="depth" :mistake-depths="chartMistakeDepths" @select="emit('select', $event)" />
+                <NotesPanel :store="notesStore" :depth="depth" id-prefix="review" />
               </section>
             </div>
           </section>
@@ -319,14 +274,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { fetchGameVariation } from '../api'
+import { fetchGameTree, fetchGameVariation } from '../api'
+import CandidateWorkbench from '../components/CandidateWorkbench.vue'
 import GoBoard from '../components/GoBoard.vue'
+import MistakeAxis from '../components/MistakeAxis.vue'
+import MistakeTable from '../components/MistakeTable.vue'
+import MoveTree from '../components/MoveTree.vue'
+import NotesPanel from '../components/NotesPanel.vue'
+import Panel from '../components/Panel.vue'
+import RankCard from '../components/RankCard.vue'
 import ReviewChart from '../components/ReviewChart.vue'
 import StateBlock from '../components/StateBlock.vue'
-import type { BoardMarker, GameMeta, GameNode, GameSnapshot, GameVariation, RankInfo, SnapshotCandidate } from '../types'
-import { filterKeyMoves, keyMoveLevel, type ReviewPlayerFilter } from '../utils/reviewInsights'
+import type { BoardMarker, GameMeta, GameNode, GameSnapshot, GameTreeNode, GameVariation, RankInfo, SnapshotCandidate } from '../types'
+import { filterMistakes, type PlayerFilter } from '../utils/analysis'
+import { formatNumber, formatValue, toGtp } from '../utils/format'
+import { useReviewShortcuts } from '../composables/useReviewShortcuts'
+import { settings } from '../composables/useSettings'
 import {
   actualComparisonDescription,
   buildReviewMarks,
@@ -351,6 +316,11 @@ const props = defineProps<{
   syncEnabled: boolean
   followingLive: boolean
   insertMode: boolean
+  loading: boolean
+  error: string
+  saving: boolean
+  playerFilter: PlayerFilter
+  archiveHint?: string
 }>()
 
 const emit = defineEmits<{
@@ -359,24 +329,26 @@ const emit = defineEmits<{
   follow: []
   toggleSync: []
   retryReview: []
+  setFilter: [filter: PlayerFilter]
+  refresh: []
+  save: []
 }>()
 
 const showPolicy = ref(true)
 const showLabels = ref(true)
 const showTerritory = ref(false)
-const activeTab = ref<'candidates' | 'mistakes' | 'notes' | 'chart'>('candidates')
+const activeTab = ref<'candidates' | 'analysis' | 'notes'>('candidates')
 const selectedCandidateMove = ref('')
-const keyMovePlayer = ref<ReviewPlayerFilter>('all')
-const severeOnly = ref(false)
-const {
-  note,
-  noteStatus,
-  gameNote,
-  gameNoteStatus,
-  notedDepths,
-  scheduleMoveNoteSave,
-  scheduleGameNoteSave,
-} = useReviewNotes(() => props.snapshot?.game_id || '', () => props.depth)
+const threshold = computed({
+  get: () => settings.mistakeThreshold,
+  set: (value: number) => { settings.mistakeThreshold = value },
+})
+const filterOptions: { value: PlayerFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'B', label: '黑棋' },
+  { value: 'W', label: '白棋' },
+]
+const notesStore = useReviewNotes(() => props.snapshot?.game_id || '', () => props.depth)
 const variation = ref<GameVariation | null>(null)
 const variationStep = ref(0)
 const variationLoading = ref(false)
@@ -391,26 +363,37 @@ const selectedCandidate = computed<ReviewSelectionPoint | null>(() => {
   return selectionPoints.value.find((point) => point.move === selectedCandidateMove.value) || null
 })
 const blackWinrate = computed(() => Math.max(0, Math.min(100, props.snapshot?.analysis.before?.winrate_pct ?? 50)))
+const afterSummary = computed(() => {
+  const after = props.snapshot?.analysis.after
+  if (!after) return '-'
+  return `${formatValue(after.winrate_pct_for_mover, '%')}${after.score_lead !== null && after.score_lead !== undefined ? ` · ${formatValue(after.score_lead)} 目` : ''}`
+})
+const afterTitle = computed(() => {
+  const after = props.snapshot?.analysis.after
+  if (!after) return '实际落子后的引擎评估'
+  return `实际落子后：行棋方视角胜率 ${formatValue(after.winrate_pct_for_mover, '%')}，黑方目差 ${formatValue(after.score_lead)}，访问 ${formatNumber(after.visits)}`
+})
 const pagePositionTitle = computed(() => {
   if (variation.value && variationStep.value > 0) return `试下变化 · ${variationLabel.value || variation.value.moves[variationStep.value - 1]}`
   if (props.depth === 0) return '初始局面'
   return props.snapshot?.next_move ? `第 ${props.depth + 1} 手着手前` : `第 ${props.depth} 手后`
 })
 const displayPosition = computed(() => {
-  if (variation.value && variationStep.value > 0) return variation.value.steps[variationStep.value - 1].position
-  return props.snapshot!.position
+  if (variation.value && variationStep.value > 0) return variation.value.steps[variationStep.value - 1]?.position || null
+  return props.snapshot?.position || null
 })
 const positionSubtitle = computed(() => {
+  if (!displayPosition.value) return '等待局面数据'
   const player = displayPosition.value.to_move === 'B' ? '黑棋' : '白棋'
   if (variation.value && variationStep.value > 0) return `试下 ${variationStep.value} / ${variation.value.steps.length} · ${player}行棋`
   return `第 ${props.depth} / ${props.snapshot?.total_moves || 0} 手 · ${player}行棋`
 })
-const displayCaptured = computed(() => displayPosition.value.captured)
+const displayCaptured = computed(() => displayPosition.value?.captured || { B: 0, W: 0 })
 const variationMoveNumbers = computed(() => variation.value
   ? buildVariationMoveNumbers(variation.value, variationStep.value, props.depth)
   : [])
 const displayLastMoveText = computed(() => {
-  const move = displayPosition.value.last_move
+  const move = displayPosition.value?.last_move
   if (!move) return '初始局面'
   return `${variation.value && variationStep.value > 0 ? '试下' : '上一手'}：${move.player === 'B' ? '黑棋' : '白棋'} ${move.gtp}`
 })
@@ -421,14 +404,11 @@ const statusText = computed(() => ({
 })[props.snapshot?.analysis.status || 'unavailable'])
 const isActualRecommended = computed(() => checkActualRecommended(props.snapshot))
 const comparisonDescription = computed(() => actualComparisonDescription(props.snapshot))
-const allKeyMoves = computed(() => filterKeyMoves(props.nodes))
-const keyMoves = computed(() => filterKeyMoves(props.nodes, keyMovePlayer.value, severeOnly.value))
-const keyMoveStats = computed(() => ({
-  high: allKeyMoves.value.filter((node) => keyMoveLevel(node) === 'high').length,
-  maxSwing: Math.max(0, ...allKeyMoves.value.map((node) => Math.abs(node.wr_lost ?? 0))),
-}))
+const mistakeDepths = computed(() => filterMistakes(props.nodes, threshold.value, props.playerFilter)
+  .map((node) => Math.max(0, node.depth - 1))
+  .sort((a, b) => a - b))
 const navigationDepths = computed(() => {
-  const depths = allKeyMoves.value.map((node) => Math.max(0, node.depth - 1)).sort((a, b) => a - b)
+  const depths = mistakeDepths.value
   return depths.length ? depths : [...props.depths].sort((a, b) => a - b)
 })
 const chartMistakeDepths = computed(() => navigationDepths.value)
@@ -460,7 +440,7 @@ const pvSteps = computed(() => {
 const marks = computed<BoardMarker[]>(() => {
   const snapshot = props.snapshot
   if (!snapshot || (variation.value && variationStep.value > 0)) return []
-  return buildReviewMarks(snapshot, showPolicy.value, showLabels.value, formatValue)
+  return buildReviewMarks(snapshot, showPolicy.value, showLabels.value)
 })
 
 let variationRequestVersion = 0
@@ -479,6 +459,53 @@ watch(recommendation, (value) => {
   if (!selectionPoints.value.some((point) => point.move === selectedCandidateMove.value)) {
     selectedCandidateMove.value = value?.move || ''
   }
+})
+
+const showTree = ref(false)
+const gameTree = ref<GameTreeNode | null>(null)
+const treeLoading = ref(false)
+const treeError = ref('')
+let pendingTreePreview: { baseDepth: number; moves: string[]; label: string } | null = null
+
+async function loadGameTree(force = false) {
+  if (gameTree.value && !force) return
+  treeLoading.value = true
+  treeError.value = ''
+  try {
+    gameTree.value = await fetchGameTree()
+  } catch (reason) {
+    treeError.value = reason instanceof Error ? reason.message : '着法树加载失败'
+    gameTree.value = null
+  } finally {
+    treeLoading.value = false
+  }
+}
+
+function toggleTree() {
+  showTree.value = !showTree.value
+  if (showTree.value) void loadGameTree(true)
+}
+
+function startTreePreview(payload: { baseDepth: number; moves: string[]; label: string }) {
+  selectedCandidateMove.value = payload.label
+  activeTab.value = 'candidates'
+  void loadVariation(payload.moves, payload.label)
+}
+
+function previewTreeBranch(payload: { baseDepth: number; moves: string[]; label: string }) {
+  if (payload.baseDepth === props.depth) {
+    startTreePreview(payload)
+    return
+  }
+  pendingTreePreview = payload
+  emit('select', payload.baseDepth)
+}
+
+watch([() => props.depth, () => props.snapshot], ([depthValue, snapshot]) => {
+  if (!pendingTreePreview || !snapshot || pendingTreePreview.baseDepth !== depthValue) return
+  const payload = pendingTreePreview
+  pendingTreePreview = null
+  startTreePreview(payload)
 })
 
 async function loadVariation(moves: string[], label: string) {
@@ -522,7 +549,8 @@ function previewMove(move?: string) {
 }
 
 function handleBoardClick(point: { x: number; y: number }) {
-  if (!props.snapshot || variationLoading.value) return
+  const position = displayPosition.value
+  if (!props.snapshot || !position || variationLoading.value) return
   if (!variation.value) {
     const candidate = props.snapshot.analysis.candidates.find((item) => item.x === point.x && item.y === point.y)
     if (candidate) {
@@ -530,8 +558,8 @@ function handleBoardClick(point: { x: number; y: number }) {
       return
     }
   }
-  const row = displayPosition.value.board.length - 1 - point.y
-  if (displayPosition.value.board[row]?.[point.x]) {
+  const row = position.board.length - 1 - point.y
+  if (position.board[row]?.[point.x]) {
     variationError.value = '该交叉点已有棋子，请选择空点试下。'
     return
   }
@@ -561,11 +589,6 @@ function selectVariationStep(step: number) {
   if (variation.value && step >= 0 && step <= variation.value.steps.length) variationStep.value = step
 }
 
-function toGtp(x: number, y: number) {
-  const columns = 'ABCDEFGHJKLMNOPQRSTUVWXYZ'
-  return `${columns[x] || String(x + 1)}${y + 1}`
-}
-
 function moveBy(delta: number) {
   emit('select', props.depth + delta)
 }
@@ -577,58 +600,168 @@ function jumpKeyMove(direction: -1 | 1) {
   if (candidates[0] !== undefined) emit('select', candidates[0])
 }
 
-function handleKeydown(event: KeyboardEvent) {
-  const target = event.target
-  if (target instanceof Element && target.matches('input, textarea, select, [contenteditable="true"]')) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
+function setFilter(filter: PlayerFilter) {
+  emit('setFilter', filter)
+}
+
+function openAnalysisDepth(depth: number) {
+  emit('select', Math.max(0, depth - 1))
+}
+
+useReviewShortcuts({
+  inVariation: () => Boolean(variation.value),
+  stepVariation: (delta) => {
+    if (!variation.value) return
+    selectVariationStep(Math.max(0, Math.min(variation.value.steps.length, variationStep.value + delta)))
+  },
+  moveBy,
+  home: () => emit('select', 0),
+  end: () => emit('select', props.snapshot?.total_moves || 0),
+  jumpKeyMove,
+  follow: () => emit('follow'),
+  escape: () => {
     if (variation.value) exitVariation()
     else emit('close')
-  } else if (event.key === 'ArrowRight') {
-    event.preventDefault()
-    if (variation.value) selectVariationStep(Math.min(variation.value.steps.length, variationStep.value + 1))
-    else moveBy(event.shiftKey ? 10 : 1)
-  } else if (event.key === 'ArrowLeft') {
-    event.preventDefault()
-    if (variation.value) selectVariationStep(Math.max(0, variationStep.value - 1))
-    else moveBy(event.shiftKey ? -10 : 1)
-  } else if (event.key === 'Home') {
-    event.preventDefault()
-    emit('select', 0)
-  } else if (event.key === 'End') {
-    event.preventDefault()
-    emit('select', props.snapshot?.total_moves || 0)
-  } else if (event.key.toLowerCase() === 'n') {
-    event.preventDefault()
-    jumpKeyMove(1)
-  } else if (event.key.toLowerCase() === 'p') {
-    event.preventDefault()
-    jumpKeyMove(-1)
-  } else if (event.key.toLowerCase() === 'f') {
-    event.preventDefault()
-    emit('follow')
-  }
-}
+  },
+})
 
-function formatValue(value: number | null | undefined, suffix = '') {
-  if (value === null || value === undefined) return '-'
-  return `${Number.isInteger(value) ? value : value.toFixed(1)}${suffix}`
-}
-
-function formatNumber(value: number) {
-  return new Intl.NumberFormat('zh-CN').format(value)
-}
-
-function lossClass(value: number | null | undefined) {
-  if (!value) return ''
-  if (value >= 10) return 'loss-high'
-  if (value >= 5) return 'loss-mid'
-  return 'loss-low'
-}
-
-onMounted(() => document.addEventListener('keydown', handleKeydown))
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', handleKeydown)
   variationRequestVersion += 1
 })
 </script>
+
+<style scoped>
+.analysis-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.analysis-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.analysis-filter-bar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px;
+  border: var(--border-width) solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface-subtle);
+}
+
+.threshold-control {
+  display: flex;
+  min-width: 180px;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.threshold-control input {
+  width: 100%;
+  accent-color: var(--color-warning);
+}
+
+.threshold-control output {
+  min-width: 64px;
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.analysis-count {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.analysis-summary :deep(.rank-card) {
+  min-height: 84px;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 7px;
+}
+
+.analysis-summary :deep(.stone) {
+  flex-basis: 24px;
+  width: 24px;
+  height: 24px;
+}
+
+.analysis-summary :deep(.name),
+.analysis-summary :deep(.elo),
+.analysis-summary :deep(.stats),
+.analysis-summary :deep(.selected-label) {
+  font-size: 9px;
+}
+
+.analysis-summary :deep(.rank-line) {
+  gap: 5px;
+}
+
+.analysis-summary :deep(.rank-line strong) {
+  font-size: 14px;
+}
+
+.analysis-summary :deep(.rank-line > span:not(.elo)) {
+  font-size: 10px;
+}
+
+.analysis-panel :deep(.panel) {
+  border-radius: 7px;
+}
+
+.analysis-panel :deep(.panel-heading) {
+  min-height: 42px;
+  padding: 8px 10px 6px;
+}
+
+.analysis-panel :deep(.panel-heading h2) {
+  font-size: 13px;
+}
+
+.analysis-panel :deep(.panel-heading p) {
+  margin-top: 2px;
+  font-size: 10px;
+}
+
+.analysis-panel :deep(.panel-body) {
+  padding: 10px;
+}
+
+.analysis-panel :deep(.chart) {
+  height: 220px;
+}
+
+.analysis-panel :deep(.table-wrap) {
+  max-height: 260px;
+}
+
+.analysis-panel :deep(table) {
+  min-width: 0;
+  font-size: 10px;
+}
+
+.analysis-panel :deep(th),
+.analysis-panel :deep(td) {
+  padding: 5px 6px;
+}
+
+@media (max-width: 560px) {
+  .analysis-summary,
+  .analysis-filter-bar {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+</style>

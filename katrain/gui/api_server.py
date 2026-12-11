@@ -149,6 +149,54 @@ def _compute_rank(game):
     return {"black": {"label": "--", "elo": ""}, "white": {"label": "--", "elo": ""}}
 
 
+_GAME_ALL_CACHE = {"key": None, "time": 0.0, "data": None}
+GAME_ALL_TTL_SECONDS = 2.5
+
+
+def _game_all_payload(katrain):
+    """meta/nodes/rank 一次返回并做短 TTL 缓存；主线或棋谱变化即失效。"""
+    game = katrain and katrain.game
+    if not game or not getattr(game, "root", None):
+        return {
+            "meta": {},
+            "nodes": [],
+            "rank": {"black": {"label": "--", "elo": "", "stats": ""}, "white": {"label": "--", "elo": "", "stats": ""}},
+            "current_depth": 0,
+            "game_id": None,
+            "insert_mode": False,
+            "archive_record_id": None,
+        }
+    total_moves = _count_moves(game)
+    key = (game.game_id, total_moves)
+    now = time.time()
+    cache = _GAME_ALL_CACHE
+    if cache["key"] == key and now - cache["time"] < GAME_ALL_TTL_SECONDS:
+        heavy = cache["data"]
+    else:
+        heavy = {
+            "meta": {
+                "game_id": game.game_id,
+                "black_name": _clean_name(katrain.players_info["B"].name or ""),
+                "white_name": _clean_name(katrain.players_info["W"].name or ""),
+                "total_moves": total_moves,
+                "board_size": list(game.board_size),
+            },
+            "nodes": _collect_nodes(game),
+            "rank": _compute_rank(game),
+        }
+        cache["key"] = key
+        cache["time"] = now
+        cache["data"] = heavy
+    current = game.current_node
+    return {
+        **heavy,
+        "current_depth": current.depth if current else 0,
+        "game_id": game.game_id,
+        "insert_mode": bool(game.insert_mode),
+        "archive_record_id": getattr(game, "archive_record_id", None),
+    }
+
+
 def build_app():
     """构建 FastAPI 应用（在独立线程中调用）"""
     global _auto_saver, _history_analysis
@@ -174,6 +222,10 @@ def build_app():
         depth: int = 0
         moves: list[str] = Field(default_factory=list)
         visits: int | None = None
+
+    @app.get("/api/game/all")
+    def get_all():
+        return _game_all_payload(_katrain)
 
     @app.get("/api/game/meta")
     def get_meta():
@@ -259,6 +311,15 @@ def build_app():
             return build_variation_snapshot(game, depth, [move for move in moves.split(",") if move])
         except SnapshotError as error:
             raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/game/tree")
+    def get_game_tree():
+        from katrain.gui.game_snapshot import SnapshotError, build_game_tree
+        katrain = _katrain
+        game = katrain and katrain.game
+        if not game or not getattr(game, "root", None):
+            raise HTTPException(status_code=404, detail="没有加载棋谱")
+        return build_game_tree(game.root)
 
     @app.post("/api/game/navigate")
     def navigate(req: NavRequest):
@@ -453,6 +514,18 @@ def build_app():
         from katrain.gui.game_snapshot import SnapshotError
         try:
             return saved_game_variation(record_id, depth, [move for move in moves.split(",") if move])
+        except SnapshotError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+
+    @app.get("/api/players/games/{record_id}/tree")
+    def get_saved_game_tree(record_id: int):
+        from katrain.gui.game_archive import get_game_archive
+        from katrain.gui.game_snapshot import SnapshotError, build_sgf_game_tree
+        archive = get_game_archive(record_id)
+        if not archive or not archive["sgf"]:
+            raise HTTPException(status_code=404, detail="该对局记录没有保存棋谱")
+        try:
+            return build_sgf_game_tree(archive["sgf"])
         except SnapshotError as error:
             raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 

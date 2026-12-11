@@ -301,6 +301,89 @@ def build_snapshot(game, depth):
     return _snapshot_from_replay(replay, target, total_moves, game_id)
 
 
+MAX_TREE_NODES = 3000
+
+
+def build_game_tree(root_node):
+    """把棋谱树递归序列化为网页着法树数据；实时局 GameNode 与存档 SGFNode 共用。"""
+    counter = [0]
+    truncated = [False]
+
+    def is_game_node(node):
+        return hasattr(node, "ordered_children")
+
+    def winrate_percent(node):
+        if not is_game_node(node):
+            return None
+        try:
+            value = node.winrate
+        except Exception:
+            value = None
+        return round(value * 100, 1) if value is not None else None
+
+    def visits_of(node):
+        if not is_game_node(node):
+            return None
+        try:
+            return node.root_visits or None
+        except Exception:
+            return None
+
+    def walk(node, mainline):
+        if counter[0] >= MAX_TREE_NODES:
+            truncated[0] = True
+            return None
+        counter[0] += 1
+        move = node.move
+        gtp = None
+        player = None
+        number = None
+        if move is not None:
+            try:
+                gtp = move.gtp()
+            except Exception:
+                gtp = None
+            player = getattr(move, "player", None)
+            number = getattr(node, "depth", None)
+        children = []
+        ordered = node.ordered_children if is_game_node(node) else node.children
+        for index, child in enumerate(ordered):
+            child_gtp = None
+            if child.move is not None:
+                try:
+                    child_gtp = child.move.gtp()
+                except Exception:
+                    child_gtp = None
+            if child_gtp == "pass":
+                continue
+            sub = walk(child, mainline and index == 0)
+            if sub is not None:
+                children.append(sub)
+        return {
+            "number": number,
+            "gtp": gtp,
+            "player": player,
+            "winrate": winrate_percent(node),
+            "visits": visits_of(node),
+            "mainline": mainline,
+            "children": children,
+        }
+
+    tree = walk(root_node, True) or {"number": None, "gtp": None, "player": None, "winrate": None, "visits": None, "mainline": True, "children": []}
+    tree["truncated"] = truncated[0]
+    return tree
+
+
+def build_sgf_game_tree(sgf_text):
+    from katrain.core.sgf_parser import ParseError, SGF
+
+    try:
+        root = SGF.parse_sgf(sgf_text)
+    except ParseError as error:
+        raise SnapshotError(f"棋谱解析失败：{error}", 422) from error
+    return build_game_tree(root)
+
+
 def build_current_snapshot(game):
     if game is None or not getattr(game, "root", None) or not getattr(game, "current_node", None):
         raise SnapshotError("没有加载棋谱", 404)

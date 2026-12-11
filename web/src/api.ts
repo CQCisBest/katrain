@@ -4,6 +4,7 @@ import type {
   GameMeta,
   GameNode,
   GameSnapshot,
+  GameTreeNode,
   GameVariation,
   HistoryAnalysisJob,
   LiveGameSnapshot,
@@ -70,6 +71,14 @@ export async function fetchGameVariation(depth: number, moves: string[]): Promis
   return request<GameVariation>(`${BASE}/variation?depth=${depth}&moves=${query}`)
 }
 
+export async function fetchGameTree(): Promise<GameTreeNode> {
+  return request<GameTreeNode>(`${BASE}/tree`)
+}
+
+export async function fetchSavedGameTree(recordId: number): Promise<GameTreeNode> {
+  return request<GameTreeNode>(`${PLAYER_BASE}/games/${recordId}/tree`)
+}
+
 export async function navigateTo(depth: number, options: { gameId?: string; recordId?: number; focus?: boolean; review?: boolean } = {}): Promise<NavigateResponse> {
   return request<NavigateResponse>(`${BASE}/navigate`, {
     method: 'POST',
@@ -93,14 +102,40 @@ export async function updateReviewSession(action: 'start' | 'heartbeat' | 'stop'
   })
 }
 
+export interface AllGameResponse {
+  meta: GameMeta | null
+  nodes: GameNode[]
+  rank: RankInfo
+  current_depth: number
+  game_id: string | null
+  insert_mode: boolean
+  archive_record_id: number | null
+}
+
 export async function fetchAll() {
-  const [meta, nodes, rank, current] = await Promise.all([
-    fetchMeta(), fetchNodes(), fetchRank(), fetchCurrent(),
-  ])
-  return { meta, nodes, rank, currentDepth: current.depth, gameId: current.game_id, insertMode: current.insert_mode }
+  const data = await request<AllGameResponse>(`${BASE}/all`)
+  return {
+    meta: data.meta,
+    nodes: data.nodes,
+    rank: data.rank,
+    currentDepth: data.current_depth,
+    gameId: data.game_id,
+    insertMode: data.insert_mode,
+  }
 }
 
 const PLAYER_BASE = '/api/players'
+
+export interface ArchiveStatus {
+  ok: boolean | null
+  saved: string[]
+  error: string
+  busy: boolean
+}
+
+export async function fetchArchiveStatus(): Promise<ArchiveStatus> {
+  return request<ArchiveStatus>(`${PLAYER_BASE}/archive/status`)
+}
 
 export async function savePlayers(): Promise<SavePlayersResponse> {
   return request<SavePlayersResponse>(`${PLAYER_BASE}/save`, { method: 'POST' })

@@ -27,12 +27,12 @@ export const boardThemes: Record<BoardThemeName, BoardTheme> = {
     id: 'wood',
     label: '榧木',
     description: '温润榧木色与经典棋具质感',
-    surface: '#e3c783',
-    surfaceEdge: '#c49a55',
-    texture: '#a77b3e',
-    grid: '#6f5734',
-    coordinate: '#806943',
-    star: '#574329',
+    surface: '#dfa85f',
+    surfaceEdge: '#bd8536',
+    texture: '#a06a24',
+    grid: '#4d2c14',
+    coordinate: '#6f4a26',
+    star: '#3a2010',
     blackHighlight: '#5b605d',
     blackMid: '#222724',
     blackShadow: '#080b0a',
@@ -41,8 +41,8 @@ export const boardThemes: Record<BoardThemeName, BoardTheme> = {
     whiteMid: '#f1eadb',
     whiteShade: '#c9bda5',
     whiteStroke: '#a89b82',
-    lastMove: '#b47a32',
-    capture: '#a94f4f',
+    lastMove: '#a63d17',
+    capture: '#8f3232',
   },
   paper: {
     id: 'paper',
@@ -86,21 +86,4 @@ export const boardThemes: Record<BoardThemeName, BoardTheme> = {
     lastMove: '#d0a35b',
     capture: '#d67565',
   },
-}
-
-const STORAGE_KEY = 'goreview.boardTheme'
-
-export function loadBoardTheme(): BoardThemeName {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY)
-    return value && value in boardThemes ? value as BoardThemeName : 'wood'
-  } catch {
-    return 'wood'
-  }
-}
-
-export function saveBoardTheme(theme: BoardThemeName) {
-  try {
-    localStorage.setItem(STORAGE_KEY, theme)
-  } catch {}
 }

@@ -13,7 +13,7 @@ log.txt
 sgfout
 sgf_selfplay
 sgf_ogs
-log*
+/log*
 tmp.pickle
 my
 logs
@@ -159,3 +159,4 @@ dmypy.json
 *.sgf
 /web/package-lock.json
 /goreview.db
+katrain/models/**

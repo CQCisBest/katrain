@@ -184,10 +184,12 @@ export interface BoardMarker {
   x: number | null
   y: number | null
   kind: 'policy' | 'candidate' | 'recommended' | 'actual'
-  label?: string
   tone?: 'success' | 'danger' | 'neutral'
   opacity?: number
   radius?: number
+  winrate?: number | null
+  visits?: number | null
+  loss?: number | null
 }
 
 export interface SnapshotActualMove extends SnapshotMove {
@@ -248,6 +250,17 @@ export interface HistoryAnalysisJob {
   result?: HistoryAnalysisResult
   error?: string
   warning?: string
+}
+
+export interface GameTreeNode {
+  number: number | null
+  gtp: string | null
+  player: 'B' | 'W' | null
+  winrate: number | null
+  visits: number | null
+  mainline: boolean
+  children: GameTreeNode[]
+  truncated?: boolean
 }
 
 export type RefreshCallback = (data: {

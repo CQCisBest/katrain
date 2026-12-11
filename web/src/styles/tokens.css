@@ -1,25 +1,25 @@
 :root {
   color-scheme: light;
-  --color-bg: #f6f6f3;
+  --color-bg: #f5f6f8;
   --color-surface: #ffffff;
-  --color-surface-subtle: #fafaf8;
-  --color-surface-hover: #f1f3ef;
-  --color-text: #262826;
-  --color-text-secondary: #70756f;
-  --color-text-tertiary: #92978f;
-  --color-border: #e2e4de;
-  --color-border-strong: #cfd3ca;
-  --color-accent: #456a7a;
-  --color-accent-soft: #e8eff1;
-  --color-success: #4e7565;
-  --color-success-soft: #eaf2ed;
+  --color-surface-subtle: #f8fafb;
+  --color-surface-hover: #eef2f4;
+  --color-text: #20262b;
+  --color-text-secondary: #69737c;
+  --color-text-tertiary: #98a1a9;
+  --color-border: #e3e7eb;
+  --color-border-strong: #cdd4da;
+  --color-accent: #3f6f64;
+  --color-accent-soft: #e8f1ee;
+  --color-success: #3f8f6b;
+  --color-success-soft: #e8f5ee;
   --color-warning: #b47a32;
-  --color-warning-soft: #f7efe2;
-  --color-danger: #a94f4f;
-  --color-danger-soft: #f7eaea;
-  --color-black-stone: #202220;
+  --color-warning-soft: #f8f0e3;
+  --color-danger: #b3564d;
+  --color-danger-soft: #faecea;
+  --color-black-stone: #1d2225;
   --color-white-stone: #ffffff;
-  --color-focus: #456a7a;
+  --color-focus: #3f6f64;
 
   --font-sans: Inter, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
@@ -39,12 +39,12 @@
   --space-6: 32px;
   --space-7: 48px;
 
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
   --radius-pill: 999px;
   --border-width: 1px;
-  --shadow-overlay: 0 12px 32px rgba(38, 40, 38, 0.12);
-  --sidebar-width: 184px;
+  --shadow-overlay: 0 12px 32px rgba(24, 32, 39, 0.14);
+  --sidebar-width: 168px;
   --content-max: 1440px;
 }

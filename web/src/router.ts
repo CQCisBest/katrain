@@ -19,8 +19,7 @@ const router = createRouter({
     },
     {
       path: '/analysis',
-      name: 'analysis',
-      component: () => import('./views/Dashboard.vue'),
+      redirect: '/review',
     },
     {
       path: '/players',

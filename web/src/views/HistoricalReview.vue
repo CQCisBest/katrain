@@ -11,6 +11,7 @@
           </div>
         </details>
         <RouterLink :to="`/players/${route.params.id}`" class="button button-secondary" title="返回棋手档案">返回</RouterLink>
+        <button class="button button-secondary" type="button" :class="{ active: showTree }" :aria-pressed="showTree" @click="toggleTree">{{ showTree ? '隐藏树' : '着法树' }}</button>
         <button class="button button-secondary" type="button" :disabled="loading || refreshing || analysisRunning" @click="refreshPage">{{ refreshing ? '刷新中…' : '刷新' }}</button>
         <button class="button button-primary" type="button" :disabled="!currentSnapshot || analysisRunning || isLiveView" @click="analyzeCurrentPosition">{{ analysisRunning && analysisKind === 'main' ? '分析中…' : '分析当前局面' }}</button>
         <button class="button button-secondary" type="button" :disabled="downloading" @click="downloadSgf">{{ downloading ? '下载中…' : '下载 SGF' }}</button>
@@ -66,6 +67,19 @@
               <button class="icon-button" type="button" aria-label="返回试下前" :disabled="variationStep === 0" @click="selectVariationStep(variationStep - 1)">←</button>
               <button class="icon-button" type="button" aria-label="显示试下结果" :disabled="variationStep >= variation.steps.length" @click="selectVariationStep(variationStep + 1)">→</button>
               <button class="button button-secondary" type="button" :disabled="analysisRunning || variationStep >= 20" @click="extendVariation('pass')">停一手</button>
+            </div>
+            <div v-if="showTree" class="tree-drawer" aria-label="着法树">
+              <div class="tree-drawer-head">
+                <strong>着法树</strong>
+                <span class="tree-hint">主线节点跳转；分支节点试下该变化。</span>
+                <button class="text-button" type="button" :disabled="treeLoading" @click="loadGameTree(true)">刷新</button>
+                <button class="text-button" type="button" @click="showTree = false">收起</button>
+              </div>
+              <div class="tree-drawer-body">
+                <div v-if="treeLoading" class="tree-loading" role="status">正在读取着法树…</div>
+                <div v-else-if="treeError" class="tree-loading" role="status">{{ treeError }}</div>
+                <MoveTree v-else :root="gameTree" :current-depth="depth" @select-mainline="selectDepth($event)" @preview-branch="previewTreeBranch" />
+              </div>
             </div>
           </section>
 
@@ -128,6 +142,7 @@
               <div class="evaluation-metrics">
                 <div><span>黑方目差</span><strong class="numeric">{{ formatValue(currentSnapshot.analysis.before?.score_lead) }}</strong></div>
                 <div><span>行棋方胜率</span><strong class="numeric">{{ formatValue(currentSnapshot.analysis.before?.winrate_pct_for_mover, '%') }}</strong></div>
+                <div><span>着手后</span><strong class="numeric" :title="afterTitle">{{ afterSummary }}</strong></div>
                 <div><span>引擎访问</span><strong class="numeric">{{ formatNumber(currentSnapshot.analysis.before?.visits) }}</strong></div>
               </div>
               <div v-if="recommendation || currentSnapshot.next_move" class="comparison-grid" :class="{ single: !recommendation || !currentSnapshot.next_move }">
@@ -144,44 +159,30 @@
               <button id="history-tab-candidates" type="button" role="tab" aria-controls="history-panel-candidates" :aria-selected="activeTab === 'candidates'" :class="{ active: activeTab === 'candidates' }" @click="activeTab = 'candidates'">着法</button>
               <button id="history-tab-mistakes" type="button" role="tab" aria-controls="history-panel-mistakes" :aria-selected="activeTab === 'mistakes'" :class="{ active: activeTab === 'mistakes' }" @click="activeTab = 'mistakes'">关键手</button>
               <button id="history-tab-notes" type="button" role="tab" aria-controls="history-panel-notes" :aria-selected="activeTab === 'notes'" :class="{ active: activeTab === 'notes' }" @click="activeTab = 'notes'">笔记</button>
-              <button id="history-tab-chart" type="button" role="tab" aria-controls="history-panel-chart" :aria-selected="activeTab === 'chart'" :class="{ active: activeTab === 'chart' }" @click="activeTab = 'chart'">走势</button>
             </div>
 
             <div class="analysis-content">
               <section v-if="activeTab === 'candidates'" id="history-panel-candidates" role="tabpanel" aria-labelledby="history-tab-candidates">
-                <div class="section-heading"><div><h3>推荐选点</h3><p>包含实际落子；点击后自动加载变化并分析</p></div><span class="subtle-badge">{{ selectionPoints.length }} 着</span></div>
-                <div v-if="!selectionPoints.length" class="analysis-empty"><strong>当前手没有可用的候选着</strong><span>可继续逐手查看，或点击“分析当前局面”按需调用引擎。</span></div>
-                <template v-else>
-                  <div class="candidate-head" aria-hidden="true"><span>#</span><span>着法</span><span>胜率</span><span>目差</span><span>失分</span><span class="candidate-visits">访问</span><span></span></div>
-                  <div class="candidate-list">
-                    <button v-for="(point, index) in selectionPoints" :key="point.move" class="candidate-row" type="button" :class="{ actual: point.isActual, recommended: point.move === recommendation?.move, bad: point.isActual && isBadActual, selected: point.move === selectedCandidateMove }" :disabled="analysisRunning || isLiveView" @click="previewCandidate(point)">
-                      <span class="candidate-order numeric">{{ point.isEngineCandidate ? index + 1 : '实' }}</span>
-                      <span class="candidate-move"><strong class="numeric">{{ point.move }}</strong><small v-if="point.move === recommendation?.move">推荐</small><small v-if="point.isActual" :class="{ 'actual-label': !isBadActual, 'bad-label': isBadActual }">{{ isBadActual ? '恶手' : '实际' }}</small></span>
-                      <span class="numeric">{{ formatValue(point.winrate_pct_for_mover, '%') }}</span>
-                      <span class="numeric">{{ formatValue(point.score_lead_for_mover) }}</span>
-                      <span class="numeric candidate-loss" :class="lossClass(point.points_lost)">{{ formatValue(point.points_lost, ' 目') }}</span>
-                      <span class="numeric candidate-visits">{{ point.isEngineCandidate ? formatNumber(point.visits) : '-' }}</span>
-                      <span class="candidate-chevron" aria-hidden="true">›</span>
-                    </button>
-                  </div>
-                  <div v-if="selectedCandidate || variation" class="variation-detail">
-                    <div class="variation-detail-heading"><div><span>正在试下</span><strong class="numeric">{{ variationLabel || selectedCandidate?.move }}</strong></div><button v-if="variation || variationLoading" class="text-button" type="button" @click="exitVariation">返回主线</button></div>
-                    <div v-if="selectedCandidate" class="variation-metrics">
-                      <div><span>胜率</span><strong class="numeric">{{ formatValue(selectedCandidate.winrate_pct_for_mover, '%') }}</strong></div>
-                      <div><span>目差</span><strong class="numeric">{{ formatValue(selectedCandidate.score_lead_for_mover) }}</strong></div>
-                      <div><span>失分</span><strong class="numeric" :class="lossClass(selectedCandidate.points_lost)">{{ formatValue(selectedCandidate.points_lost, ' 目') }}</strong></div>
-                    </div>
-                    <div class="pv-heading"><span>后续变化</span><span v-if="variation" class="numeric">{{ variationStep }} / {{ variation.steps.length }}</span></div>
-                    <div class="pv-sequence">
-                      <button v-for="(step, index) in pvSteps" :key="`${step.move}-${index}`" type="button" class="pv-step" :class="{ active: variation && variationStep === index + 1 }" :disabled="!variation" @click="selectVariationStep(index + 1)"><small class="numeric">{{ step.number }}</small><i class="stone" :class="step.player === 'B' ? 'black' : 'white'" aria-hidden="true"></i><strong class="numeric">{{ step.move }}</strong></button>
-                      <span v-if="!pvSteps.length" class="inline-empty">该候选没有后续变化。</span>
-                    </div>
-                    <div v-if="variation" class="variation-transport">
-                      <span>试下不会写入历史主线</span>
-                      <div><button class="icon-button" type="button" aria-label="回到变化起点" :disabled="variationStep === 0" @click="selectVariationStep(0)">⇤</button><button class="icon-button" type="button" aria-label="变化上一步" :disabled="variationStep === 0" @click="selectVariationStep(variationStep - 1)">←</button><button class="icon-button" type="button" aria-label="变化下一步" :disabled="variationStep >= variation.steps.length" @click="selectVariationStep(variationStep + 1)">→</button></div>
-                    </div>
-                  </div>
-                </template>
+                <CandidateWorkbench
+                  :points="selectionPoints"
+                  :recommendation-move="recommendation?.move"
+                  :is-bad-actual="isBadActual"
+                  :selected-move="selectedCandidateMove"
+                  :selected-candidate="selectedCandidate"
+                  :variation="variation"
+                  :variation-step="variationStep"
+                  :variation-loading="variationLoading"
+                  :variation-label="variationLabel"
+                  :pv-steps="pvSteps"
+                  :disabled="analysisRunning || isLiveView"
+                  subtitle="包含实际落子；点击后自动加载变化并分析"
+                  transport-hint="试下不会写入历史主线"
+                  empty-title="当前手没有可用的候选着"
+                  empty-description="可继续逐手查看，或点击“分析当前局面”按需调用引擎。"
+                  @preview="previewCandidate"
+                  @exit-variation="exitVariation"
+                  @step-variation="selectVariationStep"
+                />
               </section>
 
               <section v-else-if="activeTab === 'mistakes'" id="history-panel-mistakes" role="tabpanel" aria-labelledby="history-tab-mistakes">
@@ -192,6 +193,11 @@
                   <label class="check-filter"><input v-model="severeOnly" type="checkbox" />仅严重</label>
                 </div>
                 <div v-if="historyDataError" class="history-data-note">{{ historyDataError }}</div>
+                <div class="chart-block">
+                  <h4 class="block-title">全局走势</h4>
+                  <ReviewChart v-if="historyNodes.length" :nodes="historyNodes" :current-depth="depth" :mistake-depths="chartMistakeDepths" @select="selectDepth" />
+                  <div v-else class="inline-empty">暂无可绘制走势的逐手快照。</div>
+                </div>
                 <div class="mistake-table-head" aria-hidden="true"><span>手数</span><span>着法 / 推荐</span><span>失分</span><span>胜率损失</span><span></span></div>
                 <div class="key-move-list">
                   <button v-for="node in keyMoves" :key="node.depth" type="button" class="key-move-row" :class="{ current: depth === node.depth - 1, [keyMoveLevel(node) || 'low']: true }" @click="selectDepth(node.depth - 1)"><span class="key-move-number numeric">{{ node.depth }}</span><i class="stone" :class="node.player === 'B' ? 'black' : 'white'" aria-hidden="true"></i><span class="key-move-copy"><strong class="numeric">{{ node.gtp }}</strong><small>推荐 {{ node.top_move || '-' }}</small></span><span class="key-move-loss numeric">{{ formatValue(node.points_lost, ' 目') }}</span><span class="key-move-swing numeric">{{ formatValue(Math.abs(node.wr_lost ?? 0), '%') }}</span><i v-if="notedDepths.has(node.depth - 1)" class="note-indicator" title="该手已有笔记" aria-label="该手已有笔记"></i><span v-else></span></button>
@@ -200,17 +206,7 @@
               </section>
 
               <section v-else-if="activeTab === 'notes'" id="history-panel-notes" role="tabpanel" aria-labelledby="history-tab-notes">
-                <div class="section-heading"><div><h3>复盘笔记</h3><p>内容自动保存在本机，无需手动提交</p></div><span class="subtle-badge">{{ notedDepths.size }} 手已记</span></div>
-                <div class="note-section"><div class="note-heading"><label for="history-game-note">本局总结</label><span role="status">{{ gameNoteStatus }}</span></div><textarea id="history-game-note" v-model="gameNote" rows="5" placeholder="记录本局策略、胜负原因和后续训练方向…" @input="scheduleGameNoteSave"></textarea></div>
-                <div class="note-section"><div class="note-heading"><label for="history-review-note">当前手笔记</label><span role="status">{{ noteStatus }}</span></div><textarea id="history-review-note" v-model="note" rows="8" :placeholder="`记录第 ${depth} 手的想法、疑问或替代方案…`" @input="scheduleMoveNoteSave"></textarea></div>
-                <p class="local-note">笔记只存储在当前浏览器中，不会上传或写入棋谱。</p>
-              </section>
-
-              <section v-else id="history-panel-chart" role="tabpanel" aria-labelledby="history-tab-chart">
-                <div class="section-heading"><div><h3>全局走势</h3><p>点击曲线跳转，红点标记会改变局势的关键手</p></div><span class="subtle-badge">{{ historyLoading ? `${hydratedCount} / ${totalMoves}` : `${historyNodes.length} 手` }}</span></div>
-                <div v-if="historyDataError" class="history-data-note">{{ historyDataError }}</div>
-                <ReviewChart v-if="historyNodes.length" :nodes="historyNodes" :current-depth="depth" :mistake-depths="chartMistakeDepths" @select="selectDepth" />
-                <div v-else class="inline-empty">暂无可绘制走势的逐手快照。</div>
+                <NotesPanel :store="notesStore" :depth="depth" id-prefix="history" />
               </section>
             </div>
           </section>
@@ -231,15 +227,21 @@ import {
   fetchSavedGameReview,
   fetchSavedGameSgf,
   fetchSavedGameSnapshot,
+  fetchSavedGameTree,
   fetchLiveGameSnapshot,
   navigateTo,
   startSavedGameAnalysis,
 } from '../api'
 import GoBoard from '../components/GoBoard.vue'
 import ReviewChart from '../components/ReviewChart.vue'
+import CandidateWorkbench from '../components/CandidateWorkbench.vue'
+import MoveTree from '../components/MoveTree.vue'
+import NotesPanel from '../components/NotesPanel.vue'
 import StateBlock from '../components/StateBlock.vue'
 import { useReviewNotes } from '../composables/useReviewNotes'
-import type { BoardMarker, GameNode, GameSnapshot, GameVariation, HistoryAnalysisJob, LiveGameSnapshot, SavedGameDetail, SnapshotPosition } from '../types'
+import { useReviewShortcuts } from '../composables/useReviewShortcuts'
+import { formatNumber, formatValue, lossClass } from '../utils/format'
+import type { BoardMarker, GameNode, GameSnapshot, GameTreeNode, GameVariation, HistoryAnalysisJob, LiveGameSnapshot, SavedGameDetail, SnapshotPosition } from '../types'
 import { filterKeyMoves, keyMoveLevel, type ReviewPlayerFilter } from '../utils/reviewInsights'
 import {
   actualComparisonDescription,
@@ -277,7 +279,7 @@ const depth = ref(0)
 const showPolicy = ref(true)
 const showLabels = ref(true)
 const showTerritory = ref(false)
-const activeTab = ref<'candidates' | 'mistakes' | 'notes' | 'chart'>('candidates')
+const activeTab = ref<'candidates' | 'mistakes' | 'notes'>('candidates')
 const selectedCandidateMove = ref('')
 const keyMovePlayer = ref<ReviewPlayerFilter>('all')
 const severeOnly = ref(false)
@@ -297,15 +299,8 @@ const trialVariationKey = ref('')
 const historyNodes = ref<GameNode[]>([])
 const historyLoading = ref(false)
 const historyDataError = ref('')
-const {
-  note,
-  noteStatus,
-  gameNote,
-  gameNoteStatus,
-  notedDepths,
-  scheduleMoveNoteSave,
-  scheduleGameNoteSave,
-} = useReviewNotes(() => detail.value ? String(detail.value.id) : '', () => depth.value, 'goreview.history')
+const notesStore = useReviewNotes(() => detail.value ? String(detail.value.id) : '', () => depth.value, 'goreview.history')
+const { notedDepths } = notesStore
 
 let requestVersion = 0
 let snapshotRequestVersion = 0
@@ -381,6 +376,16 @@ const blackWinrate = computed(() => {
   const value = currentSnapshot.value?.analysis.before?.winrate_pct
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null
 })
+const afterSummary = computed(() => {
+  const after = currentSnapshot.value?.analysis.after
+  if (!after) return '-'
+  return `${formatValue(after.winrate_pct_for_mover, '%')}${after.score_lead !== null && after.score_lead !== undefined ? ` · ${formatValue(after.score_lead)} 目` : ''}`
+})
+const afterTitle = computed(() => {
+  const after = currentSnapshot.value?.analysis.after
+  if (!after) return '实际落子后的引擎评估'
+  return `实际落子后：行棋方视角胜率 ${formatValue(after.winrate_pct_for_mover, '%')}，黑方目差 ${formatValue(after.score_lead)}，访问 ${formatNumber(after.visits)}`
+})
 const trialSnapshotAtEnd = computed(() => {
   const current = trialSnapshot.value
   return current && variation.value && variationStep.value === variation.value.steps.length
@@ -454,7 +459,7 @@ const variationMoveNumbers = computed(() => variation.value
 const marks = computed<BoardMarker[]>(() => {
   const current = currentSnapshot.value
   if (!current || viewingVariation.value) return []
-  return buildReviewMarks(current, showPolicy.value, showLabels.value, formatValue)
+  return buildReviewMarks(current, showPolicy.value, showLabels.value)
 })
 
 function playerRank(color: 'B' | 'W') {
@@ -521,19 +526,38 @@ function liveSnapshotKeyFor(snapshot: LiveGameSnapshot) {
   return `${snapshot.depth}:${snapshot.position.last_move?.gtp || ''}:${snapshot.analysis.before?.visits || 0}:${snapshot.analysis.candidates.length}:${board}`
 }
 
-function applyLiveSnapshot(snapshot: LiveGameSnapshot, force = false) {
-  if (!detail.value || snapshot.archive_record_id !== detail.value.id) return
-  const key = liveSnapshotKeyFor(snapshot)
+function sameSavedPosition(live: LiveGameSnapshot, saved: GameSnapshot) {
+  const liveBoard = live.position.board.flat().map((stone) => stone || '.').join('')
+  const savedBoard = saved.position.board.flat().map((stone) => stone || '.').join('')
+  return liveBoard === savedBoard && live.position.last_move?.gtp === saved.position.last_move?.gtp
+}
+
+function clearLiveSnapshot() {
+  liveSnapshot.value = null
+}
+
+function applyLiveSnapshot(live: LiveGameSnapshot, force = false) {
+  if (!detail.value || live.archive_record_id !== detail.value.id) return
+  const key = liveSnapshotKeyFor(live)
   if (!force && key === liveSnapshotKey) return
   liveSnapshotKey = key
+  const saved = snapshotCache.get(live.depth) || (snapshot.value?.depth === live.depth ? snapshot.value : null)
+  if (saved && sameSavedPosition(live, saved)) {
+    clearLiveSnapshot()
+    depth.value = live.depth
+    snapshot.value = saved
+    snapshotError.value = ''
+    return
+  }
   if (variation.value) exitVariation()
-  liveSnapshot.value = snapshot
-  depth.value = snapshot.depth
+  if (analysisRunning.value) stopAnalysis()
+  liveSnapshot.value = live
+  depth.value = live.depth
   snapshotError.value = ''
 }
 
 async function refreshLiveSnapshot(force = false) {
-  if (!detail.value || document.hidden) return
+  if (!detail.value) return
   const recordId = record.value.id
   const version = livePollVersion
   try {
@@ -544,13 +568,13 @@ async function refreshLiveSnapshot(force = false) {
 }
 
 function pollLiveSnapshot() {
-  if (!detail.value || document.hidden || desktopSyncState.value === 'syncing' || desktopSyncTimer) return
+  if (!detail.value || desktopSyncState.value === 'syncing' || desktopSyncTimer) return
   void refreshLiveSnapshot()
 }
 
 function startLivePolling() {
   stopLivePolling()
-  if (!document.hidden) livePollTimer = setInterval(pollLiveSnapshot, 1000)
+  livePollTimer = setInterval(pollLiveSnapshot, 800)
 }
 
 function stopLivePolling() {
@@ -559,8 +583,7 @@ function stopLivePolling() {
 }
 
 function handleVisibilityChange() {
-  if (document.hidden) stopLivePolling()
-  else startLivePolling()
+  if (!document.hidden) void refreshLiveSnapshot()
 }
 
 async function loadDetail(preserveDepth = false) {
@@ -649,6 +672,7 @@ async function ensureSnapshot(targetDepth: number): Promise<GameSnapshot> {
     snapshotCacheVersion.value += 1
     rebuildHistoryNodes()
     if (targetDepth === depth.value) snapshot.value = result
+    if (liveSnapshot.value?.depth === targetDepth) applyLiveSnapshot(liveSnapshot.value, true)
     return result
   })()
   snapshotRequests.set(targetDepth, request)
@@ -741,6 +765,7 @@ async function hydrateSnapshots() {
     rebuildHistoryNodes()
     const current = snapshotCache.get(depth.value)
     if (current) snapshot.value = current
+    if (liveSnapshot.value) applyLiveSnapshot(liveSnapshot.value, true)
   } catch (reason) {
     if (version === hydrationVersion && requestGeneration === requestVersion) {
       historyDataError.value = reason instanceof Error ? reason.message : '整局复盘数据读取失败'
@@ -748,6 +773,39 @@ async function hydrateSnapshots() {
   } finally {
     if (version === hydrationVersion && requestGeneration === requestVersion) historyLoading.value = false
   }
+}
+
+const showTree = ref(false)
+const gameTree = ref<GameTreeNode | null>(null)
+const treeLoading = ref(false)
+const treeError = ref('')
+
+async function loadGameTree(force = false) {
+  if (!detail.value) return
+  if (gameTree.value && !force) return
+  treeLoading.value = true
+  treeError.value = ''
+  try {
+    gameTree.value = await fetchSavedGameTree(record.value.id)
+  } catch (reason) {
+    treeError.value = reason instanceof Error ? reason.message : '着法树加载失败'
+    gameTree.value = null
+  } finally {
+    treeLoading.value = false
+  }
+}
+
+function toggleTree() {
+  showTree.value = !showTree.value
+  if (showTree.value) void loadGameTree(true)
+}
+
+function previewTreeBranch(payload: { baseDepth: number; moves: string[]; label: string }) {
+  if (isLiveView.value || analysisRunning.value) return
+  if (payload.baseDepth !== depth.value) selectDepth(payload.baseDepth)
+  selectedCandidateMove.value = payload.label
+  activeTab.value = 'candidates'
+  beginVariationAnalysis(payload.moves, payload.label)
 }
 
 function selectDepth(target: number) {
@@ -1044,38 +1102,19 @@ watch([depth, () => currentSnapshot.value?.analysis.status], () => {
   }
 })
 
-function handleKeydown(event: KeyboardEvent) {
-  const target = event.target
-  if (target instanceof Element && target.matches('input, textarea, select, [contenteditable="true"]')) return
-  if (!detail.value) return
-  if (event.key === 'Escape' && (variation.value || analysisKind.value === 'variation')) {
-    event.preventDefault()
-    exitVariation()
-  } else if (event.key === 'ArrowLeft') {
-    event.preventDefault()
-    if (variation.value) selectVariationStep(variationStep.value - (event.shiftKey ? 10 : 1))
-    else moveBy(event.shiftKey ? -10 : -1)
-  } else if (event.key === 'ArrowRight') {
-    event.preventDefault()
-    if (variation.value) selectVariationStep(variationStep.value + (event.shiftKey ? 10 : 1))
-    else moveBy(event.shiftKey ? 10 : 1)
-  } else if (event.key === 'Home') {
-    event.preventDefault()
-    selectDepth(0)
-  } else if (event.key === 'End') {
-    event.preventDefault()
-    selectDepth(totalMoves.value)
-  } else if (event.key.toLowerCase() === 'n') {
-    event.preventDefault()
-    jumpKeyMove(1)
-  } else if (event.key.toLowerCase() === 'p') {
-    event.preventDefault()
-    jumpKeyMove(-1)
-  } else if (event.key.toLowerCase() === 'f') {
-    event.preventDefault()
-    toggleFollowAnalysis()
-  }
-}
+useReviewShortcuts({
+  enabled: () => Boolean(detail.value),
+  inVariation: () => Boolean(variation.value),
+  stepVariation: (delta) => selectVariationStep(variationStep.value + delta),
+  moveBy,
+  home: () => selectDepth(0),
+  end: () => selectDepth(totalMoves.value),
+  jumpKeyMove,
+  follow: () => toggleFollowAnalysis(),
+  escape: () => {
+    if (variation.value || analysisKind.value === 'variation') exitVariation()
+  },
+})
 
 async function deleteCurrentGame() {
   if (!detail.value || deleting.value) return
@@ -1136,28 +1175,10 @@ function isSnapshotPosition(value: unknown): value is SnapshotPosition {
     && Boolean(candidate.captured)
 }
 
-function formatValue(value: number | null | undefined, suffix = '') {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `${Number.isInteger(value) ? value : value.toFixed(1)}${suffix}`
-}
-
-function formatNumber(value: number | null | undefined) {
-  return typeof value === 'number' && Number.isFinite(value) ? new Intl.NumberFormat('zh-CN').format(value) : '-'
-}
-
-function lossClass(value: number | null | undefined) {
-  if (!value) return ''
-  if (value >= 10) return 'loss-high'
-  if (value >= 5) return 'loss-mid'
-  return 'loss-low'
-}
-
 onMounted(() => {
-  document.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 onBeforeUnmount(() => {
-  document.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   stopLivePolling()
   livePollVersion += 1
@@ -1178,6 +1199,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .review-toolbar {
   gap: 4px;
+}
+
+.review-page .analysis-column {
+  padding-top: 84px;
 }
 
 .live-badge {
@@ -1260,6 +1285,8 @@ onBeforeUnmount(() => {
   font-size: var(--text-xs);
 }
 
+.chart-block { margin-bottom: var(--space-4); }
+.block-title { margin: 0 0 8px; color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.06em; }
 .history-data-note {
   margin-bottom: var(--space-2);
   padding: var(--space-2);
@@ -1285,6 +1312,12 @@ onBeforeUnmount(() => {
 
 .mistake-table-head span:nth-child(2) {
   text-align: left;
+}
+
+@media (max-width: 1180px) {
+  .review-page .analysis-column {
+    padding-top: 0;
+  }
 }
 
 @media (max-width: 560px) {

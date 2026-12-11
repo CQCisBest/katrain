@@ -10,29 +10,32 @@
     @click="handleBoardClick"
   >
     <defs>
-      <radialGradient :id="`${uid}-surface`" cx="42%" cy="35%" r="75%">
+      <radialGradient :id="`${uid}-surface`" cx="50%" cy="48%" r="82%">
         <stop offset="0%" :stop-color="theme.surface" />
+        <stop offset="78%" :stop-color="theme.surface" />
         <stop offset="100%" :stop-color="theme.surfaceEdge" />
       </radialGradient>
       <pattern :id="`${uid}-texture`" width="28" height="28" patternUnits="userSpaceOnUse">
-        <path d="M2 6c6-3 12 3 18 0M8 19c4-2 9 2 14 0" fill="none" :stroke="theme.texture" stroke-width="0.7" opacity="0.28" />
-        <circle cx="5" cy="14" r="0.7" :fill="theme.texture" opacity="0.22" />
-        <circle cx="21" cy="9" r="0.6" :fill="theme.texture" opacity="0.18" />
+        <path d="M2 6c6-3 12 3 18 0M8 19c4-2 9 2 14 0" fill="none" :stroke="theme.texture" stroke-width="0.6" opacity="0.18" />
+        <circle cx="5" cy="14" r="0.7" :fill="theme.texture" opacity="0.13" />
+        <circle cx="21" cy="9" r="0.6" :fill="theme.texture" opacity="0.1" />
       </pattern>
-      <radialGradient :id="`${uid}-black`" cx="34%" cy="28%" r="72%">
+      <radialGradient :id="`${uid}-black`" cx="34%" cy="28%" r="76%">
         <stop offset="0%" :stop-color="theme.blackHighlight" />
-        <stop offset="42%" :stop-color="theme.blackMid" />
-        <stop offset="100%" :stop-color="theme.blackShadow" />
+        <stop offset="38%" :stop-color="theme.blackMid" />
+        <stop offset="82%" :stop-color="theme.blackShadow" />
+        <stop offset="100%" stop-color="#000000" />
       </radialGradient>
-      <radialGradient :id="`${uid}-white`" cx="34%" cy="28%" r="72%">
+      <radialGradient :id="`${uid}-white`" cx="34%" cy="28%" r="76%">
         <stop offset="0%" :stop-color="theme.whiteHighlight" />
-        <stop offset="58%" :stop-color="theme.whiteMid" />
-        <stop offset="100%" :stop-color="theme.whiteShade" />
+        <stop offset="52%" :stop-color="theme.whiteMid" />
+        <stop offset="84%" :stop-color="theme.whiteShade" />
+        <stop offset="100%" :stop-color="theme.whiteStroke" />
       </radialGradient>
     </defs>
 
-    <rect :width="svgWidth" :height="svgHeight" rx="12" :fill="`url(#${uid}-surface)`" :stroke="theme.surfaceEdge" stroke-width="1.5" />
-    <rect :width="svgWidth" :height="svgHeight" rx="12" :fill="`url(#${uid}-texture)`" />
+    <rect :width="svgWidth" :height="svgHeight" rx="8" :fill="`url(#${uid}-surface)`" :stroke="theme.surfaceEdge" stroke-width="1" />
+    <rect :width="svgWidth" :height="svgHeight" rx="8" :fill="`url(#${uid}-texture)`" />
 
     <g v-if="showTerritory" class="territory-layer">
       <rect
@@ -66,10 +69,10 @@
     </g>
 
     <g class="coordinates">
-      <text v-for="index in columns" :key="`col-${index}`" :x="pointX(index - 1)" :y="padding - 11" text-anchor="middle">{{ columnLabel(index - 1) }}</text>
-      <text v-for="index in rows" :key="`row-${index}`" :x="padding - 14" :y="pointY(index - 1) + 4" text-anchor="middle">{{ rows - index + 1 }}</text>
-      <text v-for="index in columns" :key="`col-bottom-${index}`" :x="pointX(index - 1)" :y="svgHeight - 9" text-anchor="middle">{{ columnLabel(index - 1) }}</text>
-      <text v-for="index in rows" :key="`row-right-${index}`" :x="svgWidth - 10" :y="pointY(index - 1) + 4" text-anchor="middle">{{ rows - index + 1 }}</text>
+      <text v-for="index in columns" :key="`col-${index}`" :x="pointX(index - 1)" :y="padding - 13" text-anchor="middle">{{ columnLabel(index - 1) }}</text>
+      <text v-for="index in rows" :key="`row-${index}`" :x="padding - 18" :y="pointY(index - 1) + 4" text-anchor="middle">{{ rows - index + 1 }}</text>
+      <text v-for="index in columns" :key="`col-bottom-${index}`" :x="pointX(index - 1)" :y="svgHeight - 10" text-anchor="middle">{{ columnLabel(index - 1) }}</text>
+      <text v-for="index in rows" :key="`row-right-${index}`" :x="svgWidth - 12" :y="pointY(index - 1) + 4" text-anchor="middle">{{ rows - index + 1 }}</text>
     </g>
 
     <g class="capture-markers">
@@ -92,15 +95,14 @@
             :cy="pointY(rowIndex)"
             :r="step * 0.46"
             :fill="stone === 'B' ? `url(#${uid}-black)` : `url(#${uid}-white)`"
-            :stroke="stone === 'B' ? theme.blackStroke : theme.whiteStroke"
             :class="stone === 'B' ? 'black' : 'white'"
           />
           <circle
-            :cx="pointX(columnIndex) - step * 0.13"
-            :cy="pointY(rowIndex) - step * 0.15"
-            :r="step * 0.13"
+            :cx="pointX(columnIndex) - step * 0.14"
+            :cy="pointY(rowIndex) - step * 0.16"
+            :r="step * 0.15"
             :fill="stone === 'B' ? theme.blackHighlight : theme.whiteHighlight"
-            opacity="0.35"
+            opacity="0.5"
             class="stone-highlight"
           />
         </g>
@@ -129,12 +131,11 @@
         :cy="pointY(rows - 1 - hoverPoint.y)"
         :r="step * 0.46"
         :fill="position.to_move === 'B' ? `url(#${uid}-black)` : `url(#${uid}-white)`"
-        :stroke="position.to_move === 'B' ? theme.blackStroke : theme.whiteStroke"
       />
       <circle
-        :cx="pointX(hoverPoint.x) - step * 0.13"
-        :cy="pointY(rows - 1 - hoverPoint.y) - step * 0.15"
-        :r="step * 0.13"
+        :cx="pointX(hoverPoint.x) - step * 0.14"
+        :cy="pointY(rows - 1 - hoverPoint.y) - step * 0.16"
+        :r="step * 0.15"
         :fill="position.to_move === 'B' ? theme.blackHighlight : theme.whiteHighlight"
         class="ghost-highlight"
       />
@@ -144,35 +145,38 @@
       <g
         v-for="marker in orderedMarks"
         :key="marker.id"
-        :class="['board-marker', `marker-${marker.kind}`, `tone-${marker.tone || 'neutral'}`]"
+        :class="['board-marker', `marker-${marker.kind}`]"
       >
         <template v-if="marker.x !== null && marker.y !== null">
           <circle
-            v-if="marker.kind === 'policy' || marker.kind === 'candidate'"
+            v-if="marker.kind === 'policy'"
             :cx="pointX(marker.x)"
             :cy="pointY(rows - 1 - marker.y)"
             :r="step * (marker.radius || 0.3)"
             :opacity="marker.opacity ?? 0.55"
             class="marker-fill"
           />
-          <circle
-            v-else
-            :cx="pointX(marker.x)"
-            :cy="pointY(rows - 1 - marker.y)"
-            :r="step * (marker.radius || 0.45)"
-            class="marker-ring"
-          />
-          <path
-            v-if="marker.kind === 'actual'"
-            :d="crossPath(marker.x, rows - 1 - marker.y)"
-            class="marker-cross"
-          />
-          <text
-            v-if="marker.label"
-            :x="pointX(marker.x) + step * 0.34"
-            :y="pointY(rows - 1 - marker.y) - step * 0.34"
-            class="marker-label"
-          >{{ marker.label }}</text>
+          <template v-else>
+            <circle
+              :cx="pointX(marker.x)"
+              :cy="pointY(rows - 1 - marker.y)"
+              :r="step * 0.46"
+              :fill="badgeColor(marker.loss)"
+              class="badge-disc"
+            />
+            <text
+              v-if="marker.winrate !== undefined && marker.winrate !== null"
+              :x="pointX(marker.x)"
+              :y="pointY(rows - 1 - marker.y) - (marker.visits ? step * 0.06 : -step * 0.12)"
+              class="badge-value"
+            >{{ formatWinrate(marker.winrate) }}</text>
+            <text
+              v-if="marker.winrate !== undefined && marker.winrate !== null && marker.visits"
+              :x="pointX(marker.x)"
+              :y="pointY(rows - 1 - marker.y) + step * 0.24"
+              class="badge-visits"
+            >{{ formatVisits(marker.visits) }}</text>
+          </template>
         </template>
       </g>
     </g>
@@ -203,7 +207,8 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import type { BoardMarker, SnapshotPosition } from '../types'
-import { boardThemes, loadBoardTheme, type BoardThemeName } from '../utils/boardTheme'
+import { boardThemes, type BoardThemeName } from '../utils/boardTheme'
+import { settings } from '../composables/useSettings'
 
 interface BoardMoveNumber {
   x: number
@@ -223,7 +228,7 @@ const emit = defineEmits<{ boardClick: [point: { x: number; y: number }] }>()
 
 const uid = useId().replace(/:/g, '')
 const hoverPoint = ref<{ x: number; y: number } | null>(null)
-const theme = computed(() => boardThemes[props.theme || loadBoardTheme()])
+const theme = computed(() => boardThemes[props.theme || settings.boardTheme])
 const padding = 34
 const step = 38
 const rows = computed(() => props.position.board.length)
@@ -285,11 +290,39 @@ function columnLabel(index: number) {
   return alphabet[index] || String(index + 1)
 }
 
-function crossPath(x: number, y: number) {
-  const offset = step * 0.12
-  const cx = pointX(x)
-  const cy = pointY(y)
-  return `M ${cx - offset} ${cy - offset} L ${cx + offset} ${cy + offset} M ${cx + offset} ${cy - offset} L ${cx - offset} ${cy + offset}`
+/* 色相随目数损失连续滑动：蓝(最优)→青绿→绿→黄→橙→红(崩溃)，饱和度与明度同步微调 */
+const lossColorStops = [
+  { loss: 0, hue: 217, sat: 62, light: 46 },
+  { loss: 1, hue: 186, sat: 52, light: 42 },
+  { loss: 2, hue: 140, sat: 44, light: 40 },
+  { loss: 4, hue: 68, sat: 58, light: 42 },
+  { loss: 7, hue: 32, sat: 74, light: 47 },
+  { loss: 12, hue: 4, sat: 68, light: 44 },
+]
+
+function badgeColor(loss: number | null | undefined) {
+  if (loss === null || loss === undefined) return 'hsl(200 12% 46%)'
+  const clamped = Math.max(0, Math.min(12, loss))
+  let lower = lossColorStops[0]
+  let upper = lossColorStops[lossColorStops.length - 1]
+  for (let i = 1; i < lossColorStops.length; i += 1) {
+    if (clamped <= lossColorStops[i].loss) {
+      lower = lossColorStops[i - 1]
+      upper = lossColorStops[i]
+      break
+    }
+  }
+  const ratio = upper.loss === lower.loss ? 0 : (clamped - lower.loss) / (upper.loss - lower.loss)
+  const mix = (a: number, b: number) => Math.round(a + (b - a) * ratio)
+  return `hsl(${mix(lower.hue, upper.hue)} ${mix(lower.sat, upper.sat)}% ${mix(lower.light, upper.light)}%)`
+}
+
+function formatWinrate(value: number) {
+  return `${value.toFixed(1)}%`
+}
+
+function formatVisits(value: number) {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(Math.round(value))
 }
 
 function moveNumberColor(move: BoardMoveNumber) {
@@ -335,7 +368,7 @@ function handleBoardClick(event: MouseEvent) {
   width: 100%;
   max-height: 720px;
   margin: 0 auto;
-  filter: drop-shadow(0 12px 24px rgba(38, 40, 38, 0.12));
+  filter: drop-shadow(0 8px 20px rgba(38, 40, 38, 0.1));
 }
 
 .go-board.interactive {
@@ -369,13 +402,13 @@ function handleBoardClick(event: MouseEvent) {
 
 .coordinates text {
   fill: v-bind('theme.coordinate');
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 500;
 }
 
 .stones circle {
-  stroke-width: 1;
-  filter: drop-shadow(0 1.5px 1px rgba(0, 0, 0, 0.28));
+  filter: drop-shadow(0 2px 2.5px rgba(0, 0, 0, 0.32));
 }
 
 .stones .stone-highlight {
@@ -389,57 +422,31 @@ function handleBoardClick(event: MouseEvent) {
 }
 
 .board-marker .marker-fill {
+  fill: #7b8b91;
+  stroke: #5d6c72;
   stroke-width: 1.5;
 }
 
-.board-marker.tone-success .marker-fill {
-  fill: #5f9b78;
-  stroke: #3f7658;
+.badge-disc {
+  fill-opacity: 0.94;
+  stroke: none;
+  filter: drop-shadow(0 1.5px 2.5px rgba(0, 0, 0, 0.25));
 }
 
-.board-marker.tone-danger .marker-fill {
-  fill: #c66b5f;
-  stroke: #a84f45;
-}
-
-.board-marker.tone-neutral .marker-fill {
-  fill: #7b8b91;
-  stroke: #5d6c72;
-}
-
-.board-marker .marker-ring {
-  fill: #6aa783;
-  fill-opacity: 0.2;
-  stroke: #3f7658;
-  stroke-width: 3;
-}
-
-.board-marker.marker-actual .marker-ring {
-  fill: #c66b5f;
-  fill-opacity: 0.12;
-  stroke: #a84f45;
-  stroke-dasharray: 6 4;
-}
-
-.board-marker .marker-cross {
-  fill: none;
-  stroke: #a84f45;
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-
-.board-marker .marker-label {
-  fill: #2f5f46;
-  stroke: rgba(255, 255, 255, 0.92);
-  stroke-width: 4;
-  paint-order: stroke;
+.badge-value {
+  fill: #ffffff;
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
+  text-anchor: middle;
 }
 
-.board-marker.marker-actual .marker-label {
-  fill: #943f37;
+.badge-visits {
+  fill: rgba(255, 255, 255, 0.92);
+  font-family: var(--font-sans);
+  font-size: 8px;
+  font-weight: 600;
+  text-anchor: middle;
 }
 
 .last-move {
